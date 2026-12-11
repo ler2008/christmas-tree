@@ -95,6 +95,14 @@ export class ChristmasScene {
     this.haze = createHaze();
     this.scene.add(this.haze.group);
 
+    // The photo baubles use lit gold materials; a restrained ambient + a small
+    // warm point light keep them readable without flattening the particle tree.
+    this.ambient = new THREE.AmbientLight(0xffe4ce, 0.55);
+    this.scene.add(this.ambient);
+    this.baubleLight = new THREE.PointLight(0xffc46a, 9, 24, 2);
+    this.baubleLight.position.set(0, 3.4, 8);
+    this.scene.add(this.baubleLight);
+
     this.ground = createGroundGlow();
     this.scene.add(this.ground.group);
 

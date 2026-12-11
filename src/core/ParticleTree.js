@@ -8,15 +8,19 @@ const vertexShader = /* glsl */ `
   uniform float uSizeScale;
   uniform float uMotion;
   uniform float uMorph;
+  uniform float uAscii;
 
   attribute float aSize;
   attribute float aPhase;
   attribute vec3 aColor;
   attribute float aGlow;
+  attribute float aChar;
   attribute vec3 aScatter;
 
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vChar;
+  varying float vPhase;
 
   vec3 rotateY(vec3 p, float angle) {
     float s = sin(angle);
@@ -45,16 +49,24 @@ const vertexShader = /* glsl */ `
 
     vColor = aColor * (0.5 + twinkle * 0.4) * (0.84 + aGlow * 0.96) * (1.0 + morph * 0.16);
     vAlpha = (0.3 + twinkle * 0.36) * (0.68 + aGlow * 0.4) * (1.0 - morph * 0.14);
+    vChar = aChar;
+    vPhase = aPhase;
 
-    float sizeBoost = 1.0 + morph * 0.24;
-    gl_PointSize = min(22.0, aSize * uSizeScale * sizeBoost * uPixelRatio * (108.0 / max(2.0, -mvPosition.z)));
+    float sizeBoost = 1.0 + morph * 0.24 + uAscii * 1.8;
+    gl_PointSize = min(30.0, aSize * uSizeScale * sizeBoost * uPixelRatio * (108.0 / max(2.0, -mvPosition.z)));
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
 
 const fragmentShader = /* glsl */ `
+  uniform sampler2D uGlyphs;
+  uniform float uAscii;
+  uniform float uTime;
+
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vChar;
+  varying float vPhase;
 
   void main() {
     vec2 centered = gl_PointCoord - 0.5;
@@ -63,11 +75,61 @@ const fragmentShader = /* glsl */ `
 
     float halo = 1.0 - smoothstep(0.03, 0.5, dist);
     float core = 1.0 - smoothstep(0.0, 0.18, dist);
-    float alpha = (halo * 0.34 + core * 0.9) * vAlpha;
+    float dotAlpha = halo * 0.34 + core * 0.9;
 
-    gl_FragColor = vec4(vColor, alpha);
+    // Characters shimmer between glyphs while the ASCII mode is active.
+    float slot = mod(vChar + floor(uTime * 1.55 + vPhase * 7.0), 8.0);
+    vec2 cell = vec2(mod(slot, 4.0), floor(slot / 4.0));
+    vec2 glyphUv = vec2(
+      (cell.x + gl_PointCoord.x) / 4.0,
+      (cell.y + (1.0 - gl_PointCoord.y)) / 2.0
+    );
+    float glyphAlpha = texture2D(uGlyphs, glyphUv).a;
+    float asciiSparse = step(0.66, fract(vPhase * 37.17 + 0.21));
+    if (uAscii > 0.5 && asciiSparse < 0.5) discard;
+    float alpha = mix(dotAlpha, glyphAlpha, uAscii);
+    if (alpha < 0.008) discard;
+
+    vec3 asciiColor = vColor * 0.82 + vec3(0.018, 0.006, 0.012);
+    vec3 color = mix(vColor, asciiColor, uAscii);
+    gl_FragColor = vec4(color, alpha * vAlpha * mix(1.0, 0.72, uAscii));
   }
 `;
+
+const GLYPH_CHARS = ['0', '1', '+', '*', '·', '✦', '/', '\\'];
+
+function makeGlyphAtlas() {
+  const cell = 64;
+  const columns = 4;
+  const rows = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = cell * columns;
+  canvas.height = cell * rows;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '600 46px "Courier New", "SFMono-Regular", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  GLYPH_CHARS.forEach((character, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    ctx.fillText(
+      character,
+      column * cell + cell / 2,
+      row * cell + cell / 2 + 1,
+    );
+  });
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 /*
  * The reference look is rose quartz rather than warm gold: a dense blush/ivory
@@ -119,6 +181,7 @@ export class ParticleTree {
     this.isMobile = isMobile;
     this.particleCount = count ?? (isMobile ? 15000 : 30000);
     this.mode = 'tree';
+    this.glyphTexture = makeGlyphAtlas();
     this._build();
   }
 
@@ -131,6 +194,7 @@ export class ParticleTree {
     const sizes = new Float32Array(particleCount);
     const phases = new Float32Array(particleCount);
     const glows = new Float32Array(particleCount);
+    const chars = new Float32Array(particleCount);
 
     const ribbonPoints = Math.floor(particleCount * 0.19);
     const bodyPoints = Math.floor(particleCount * 0.6);
@@ -169,6 +233,7 @@ export class ParticleTree {
       sizes[index] = size ?? 0.24 + Math.random() * 0.44;
       phases[index] = Math.random();
       glows[index] = glow;
+      chars[index] = Math.floor(Math.random() * GLYPH_CHARS.length);
     };
 
     // Dense cone body. Most points sit near the silhouette, with a softer
@@ -238,6 +303,7 @@ export class ParticleTree {
     geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
     geometry.setAttribute('aGlow', new THREE.BufferAttribute(glows, 1));
+    geometry.setAttribute('aChar', new THREE.BufferAttribute(chars, 1));
 
     this.material = new THREE.ShaderMaterial({
       vertexShader,
@@ -248,6 +314,8 @@ export class ParticleTree {
         uSizeScale: { value: 1.18 },
         uMotion: { value: 1 },
         uMorph: { value: 0 },
+        uAscii: { value: 0 },
+        uGlyphs: { value: this.glyphTexture },
       },
       transparent: true,
       depthWrite: false,
@@ -302,9 +370,20 @@ export class ParticleTree {
     this.material.uniforms.uMotion.value = value;
   }
 
+  setAsciiMode(enabled) {
+    const target = enabled ? 1 : 0;
+    gsap.to(this.material.uniforms.uAscii, {
+      value: target,
+      duration: 0.72,
+      ease: 'power3.inOut',
+      overwrite: true,
+    });
+  }
+
   dispose() {
     this._morphTween?.kill();
     this.geometry.dispose();
     this.material.dispose();
+    this.glyphTexture.dispose();
   }
 }

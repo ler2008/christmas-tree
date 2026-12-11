@@ -69,24 +69,26 @@ const PHOTO_FRAGMENT = /* glsl */ `
 `;
 
 const DESKTOP_SLOTS = [
-  { angle: -0.58, y: 1.15, radius: 5.65, scale: 0.84 },
-  { angle: 0.72, y: 3.78, radius: 5.0, scale: 0.8 },
-  { angle: 2.42, y: 0.1, radius: 5.3, scale: 0.78 },
-  { angle: -2.36, y: 4.42, radius: 4.95, scale: 0.74 },
-  { angle: 1.22, y: -1.6, radius: 5.35, scale: 0.75 },
-  { angle: -1.38, y: 4.75, radius: 4.8, scale: 0.72 },
-  { angle: 2.92, y: 2.3, radius: 5.2, scale: 0.76 },
-  { angle: -0.88, y: -0.55, radius: 5.8, scale: 0.75 },
+  { angle: -0.72, y: 4.25, scale: 0.95 },
+  { angle: 0.62, y: 3.05, scale: 0.92 },
+  { angle: 1.55, y: 1.55, scale: 0.9 },
+  { angle: -1.35, y: 0.2, scale: 0.88 },
+  { angle: 2.5, y: 2.55, scale: 0.86 },
+  { angle: -2.3, y: 3.85, scale: 0.84 },
+  { angle: 2.9, y: -0.4, scale: 0.82 },
+  { angle: -0.25, y: 1.25, scale: 0.8 },
 ];
 
 const MOBILE_SLOTS = [
-  { angle: -0.58, y: 0.7, radius: 4.55, scale: 0.82 },
-  { angle: 0.72, y: 3.25, radius: 4.1, scale: 0.76 },
-  { angle: 2.4, y: -0.1, radius: 4.45, scale: 0.8 },
-  { angle: -2.3, y: 2.65, radius: 4.2, scale: 0.74 },
-  { angle: 1.18, y: -1.8, radius: 4.25, scale: 0.7 },
-  { angle: -1.25, y: 4.35, radius: 3.95, scale: 0.68 },
+  { angle: -0.7, y: 3.3, scale: 0.86 },
+  { angle: 0.6, y: 2.2, scale: 0.84 },
+  { angle: 1.55, y: 0.8, scale: 0.82 },
+  { angle: -1.35, y: -0.2, scale: 0.8 },
+  { angle: 2.5, y: 1.6, scale: 0.78 },
+  { angle: -2.2, y: 2.8, scale: 0.76 },
 ];
+
+const ORB_RADIUS = 0.42;
 
 const damp = (current, target, lambda, dt) =>
   THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
@@ -163,6 +165,28 @@ function makeCursorTexture() {
     ctx.lineTo(Math.cos(angle) * 50, Math.sin(angle) * 50);
     ctx.stroke();
   }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function makeOrbGlowTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const center = size / 2;
+  const radial = ctx.createRadialGradient(center, center, 0, center, center, center);
+  radial.addColorStop(0, 'rgba(255, 246, 204, 0.95)');
+  radial.addColorStop(0.16, 'rgba(255, 204, 106, 0.58)');
+  radial.addColorStop(0.42, 'rgba(255, 156, 84, 0.2)');
+  radial.addColorStop(0.72, 'rgba(255, 120, 90, 0.045)');
+  radial.addColorStop(1, 'rgba(255, 120, 90, 0)');
+  ctx.fillStyle = radial;
+  ctx.fillRect(0, 0, size, size);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -314,6 +338,7 @@ export class PhotoInteraction {
     this._billboardProbe = new THREE.Object3D();
 
     this.cursorTexture = makeCursorTexture();
+    this.orbGlowTexture = makeOrbGlowTexture();
     this.cursorMaterial = new THREE.SpriteMaterial({
       map: this.cursorTexture,
       color: 0xfff1dc,
@@ -395,6 +420,7 @@ export class PhotoInteraction {
     const size = fitCardSize(aspect);
     const group = new THREE.Group();
     const card = new THREE.Group();
+    const id = `photo-${this._counter += 1}`;
 
     const frameMaterial = makeFrameMaterial(size.width + 0.23, size.height + 0.23);
     const frame = new THREE.Mesh(
@@ -409,12 +435,94 @@ export class PhotoInteraction {
     mesh.position.z = 0.006;
     mesh.renderOrder = 9;
 
-    const id = `photo-${this._counter += 1}`;
     mesh.userData.photoId = id;
     frame.userData.photoId = id;
 
     card.add(frame, mesh);
+    card.visible = false;
+    card.scale.setScalar(0.001);
     group.add(card);
+
+    // A photo bauble: a faceted golden sphere, a circular photo window, a
+    // miniature cap and a thread of light running up toward a branch.
+    const orb = new THREE.Group();
+    const goldMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffc96b,
+      metalness: 0.58,
+      roughness: 0.22,
+      emissive: 0x3b1d00,
+      emissiveIntensity: 0.7,
+    });
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(ORB_RADIUS, 28, 20), goldMaterial);
+    sphere.userData.photoId = id;
+    sphere.renderOrder = 10;
+
+    const discMaterial = new THREE.MeshBasicMaterial({
+      map: texture,
+      side: THREE.FrontSide,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(ORB_RADIUS * 0.7, 40), discMaterial);
+    disc.position.z = ORB_RADIUS * 1.03;
+    disc.renderOrder = 11;
+    disc.userData.photoId = id;
+
+    const rimMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffd58a,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const rim = new THREE.Mesh(
+      new THREE.RingGeometry(ORB_RADIUS * 0.7, ORB_RADIUS * 0.82, 44),
+      rimMaterial,
+    );
+    rim.position.z = ORB_RADIUS * 1.04;
+    rim.renderOrder = 12;
+
+    const capMaterial = new THREE.MeshBasicMaterial({ color: 0xffe0a0, toneMapped: false });
+    const cap = new THREE.Mesh(
+      new THREE.TorusGeometry(ORB_RADIUS * 0.24, ORB_RADIUS * 0.045, 8, 20),
+      capMaterial,
+    );
+    cap.rotation.x = Math.PI / 2;
+    cap.position.y = ORB_RADIUS * 0.92;
+    cap.renderOrder = 12;
+
+    const stringGeometry = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, ORB_RADIUS * 0.9, 0),
+      new THREE.Vector3(0, 1.18, 0),
+    ]);
+    const stringMaterial = new THREE.LineBasicMaterial({
+      color: 0xffd58a,
+      transparent: true,
+      opacity: 0.55,
+      toneMapped: false,
+    });
+    const string = new THREE.Line(stringGeometry, stringMaterial);
+
+    const glowMaterial = new THREE.SpriteMaterial({
+      map: this.orbGlowTexture,
+      color: 0xffc86a,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const glow = new THREE.Sprite(glowMaterial);
+    glow.scale.set(1.55, 1.55, 1);
+    glow.position.z = -0.08;
+    glow.renderOrder = 8;
+
+    orb.add(glow, sphere, string, cap, disc, rim);
+    group.add(orb);
     group.renderOrder = 9;
     this.root.add(group);
 
@@ -429,6 +537,17 @@ export class PhotoInteraction {
       frameMaterial,
       photoMaterial,
       texture,
+      orb,
+      sphere,
+      disc,
+      rim,
+      string,
+      orbScale: 1,
+      orbMaterials: [goldMaterial, discMaterial, rimMaterial, capMaterial, stringMaterial, glowMaterial],
+      open: 0,
+      hitCard: false,
+      presenting: false,
+      orbitReadyAt: 0,
       base: { x: 0, y: 0, z: 0, scale: 1, tilt: 0 },
       anchor: { x: 0, y: 0, z: 0, scale: 0.001, tilt: 0 },
       opacity: 1,
@@ -448,7 +567,7 @@ export class PhotoInteraction {
     };
 
     this.photos.push(photo);
-    this.hitMeshes.push(mesh);
+    this.hitMeshes.push(sphere);
     return photo;
   }
 
@@ -456,10 +575,13 @@ export class PhotoInteraction {
     if (!photo) return;
     if (this.grabbedId === photo.id) this.endGrab({ silent: true });
     gsap.killTweensOf(photo.anchor);
+    gsap.killTweensOf(photo);
     this.root.remove(photo.group);
     photo.group.traverse((child) => {
       if (child.isMesh) child.geometry.dispose();
     });
+    photo.string.geometry.dispose();
+    photo.orbMaterials.forEach((material) => material.dispose());
     photo.frameMaterial.dispose();
     photo.photoMaterial.dispose();
     photo.texture.dispose();
@@ -557,14 +679,25 @@ export class PhotoInteraction {
     return slots[index % slots.length];
   }
 
-  positionForSlot(slot) {
-    const scale = this.scene.treeScale || 1;
+  positionForSlot(slot, rotation = this.scene.tree?.group.rotation.y || 0) {
+    const settings = CONFIG.tree;
+    const treeScale = this.scene.treeScale || 1;
+    const tree = this.scene.tree;
+    const spread = tree ? tree.group.scale.x / Math.max(0.001, treeScale) : 1;
+    const t = THREE.MathUtils.clamp(
+      (slot.y - settings.baseY) / settings.height,
+      0.05,
+      0.94,
+    );
+    const radius = settings.baseRadius * (1 - t) * spread + 0.5;
+    const angle = slot.angle + rotation;
+
     return {
-      x: this.centerX + Math.sin(slot.angle) * slot.radius,
-      y: slot.y * scale,
-      z: Math.cos(slot.angle) * slot.radius,
+      x: this.centerX + Math.sin(angle) * radius,
+      y: slot.y * treeScale,
+      z: Math.cos(angle) * radius,
       scale: slot.scale,
-      tilt: Math.sin(slot.angle * 2.0) * 0.035,
+      tilt: 0,
     };
   }
 
@@ -572,19 +705,25 @@ export class PhotoInteraction {
     const slot = this.getSlotFor(index);
     const target = this.positionForSlot(slot);
     photo.base = { ...target };
+    photo.orbScale = target.scale * 1.25;
     photo.anchor.tilt = target.tilt;
+    photo.open = 0;
+    photo.card.visible = false;
+    photo.orb.visible = true;
 
     if (spawn) {
       photo.anchor.x = this.centerX;
       photo.anchor.y = 2.2;
       photo.anchor.z = 7.4;
       photo.anchor.scale = 0.001;
+      photo.orbitReadyAt = performance.now() + 1450;
       photo.group.position.set(photo.anchor.x, photo.anchor.y, photo.anchor.z);
       photo.card.scale.setScalar(0.001);
     } else if (immediate) {
       Object.assign(photo.anchor, target);
+      photo.orbitReadyAt = performance.now();
       photo.group.position.set(target.x, target.y, target.z);
-      photo.card.scale.setScalar(target.scale);
+      photo.card.scale.setScalar(0.001);
     }
   }
 
@@ -596,8 +735,9 @@ export class PhotoInteraction {
 
       if (!animate) {
         Object.assign(photo.anchor, target);
+        photo.orbScale = target.scale * 1.25;
         photo.group.position.set(target.x, target.y, target.z);
-        photo.card.scale.setScalar(target.scale);
+        photo.card.scale.setScalar(0.001);
         return;
       }
 
@@ -612,6 +752,20 @@ export class PhotoInteraction {
         ease: 'power3.out',
         overwrite: true,
       });
+    });
+  }
+
+  setOpen(photo, open, { immediate = false } = {}) {
+    gsap.killTweensOf(photo);
+    if (immediate) {
+      photo.open = open;
+      return;
+    }
+    gsap.to(photo, {
+      open,
+      duration: open > 0 ? 0.95 : 0.68,
+      ease: open > 0 ? 'back.out(1.25)' : 'power3.inOut',
+      overwrite: true,
     });
   }
 
@@ -635,6 +789,7 @@ export class PhotoInteraction {
       gsap.killTweensOf(item.anchor);
 
       if (isSelected) {
+        this.setOpen(item, 1);
         gsap.to(item.anchor, {
           x: 0,
           y: this.isMobile ? 1.7 : 2.15,
@@ -646,6 +801,7 @@ export class PhotoInteraction {
           overwrite: true,
         });
       } else {
+        this.setOpen(item, 0);
         gsap.to(item.anchor, {
           x: item.base.x,
           y: item.base.y,
@@ -670,6 +826,8 @@ export class PhotoInteraction {
       photo.focused = false;
       photo.targetOpacity = 1;
       photo.targetSelected = 0;
+      this.setOpen(photo, 0);
+      photo.orbitReadyAt = performance.now() + 900;
       gsap.killTweensOf(photo.anchor);
       gsap.to(photo.anchor, {
         x: photo.base.x,
@@ -883,16 +1041,18 @@ export class PhotoInteraction {
     this.grabbedId = photo.id;
     this.grabDistance = THREE.MathUtils.clamp(hit.distance, 3.5, 20);
     photo.grabbed = true;
+    photo.presenting = true;
     photo.focused = false;
     photo.freeVelocity = null;
     photo.targetOpacity = 1;
     photo.targetSelected = 1;
+    this.setOpen(photo, 1);
     photo.anchor.x = photo.group.position.x;
     photo.anchor.y = photo.group.position.y;
     photo.anchor.z = photo.group.position.z;
-    photo.anchor.scale = photo.base.scale * 1.06;
-    photo.anchor.tilt = photo.card.rotation.z;
-    photo.grabTarget.set(photo.anchor.x, photo.anchor.y, photo.anchor.z);
+    photo.anchor.scale = this.isMobile ? 1.34 : 1.54;
+    photo.anchor.tilt = 0;
+    photo.grabTarget.set(0, this.isMobile ? 1.7 : 2.15, 8.2);
     photo.grabLastPosition.set(photo.anchor.x, photo.anchor.y, photo.anchor.z);
     photo.grabLastAt = performance.now();
     photo.grabVelocity.set(0, 0, 0);
@@ -909,7 +1069,7 @@ export class PhotoInteraction {
   }
 
   updateGrabTarget(ndc) {
-    if (!this.grabbed) return;
+    if (!this.grabbed || this.grabbed.presenting) return;
 
     const photo = this.grabbed;
     const camera = this.camera;
@@ -935,14 +1095,13 @@ export class PhotoInteraction {
     const photo = this.grabbed;
 
     photo.grabbed = false;
+    photo.presenting = false;
     photo.grabTarget.copy(photo.anchor);
     photo.targetSelected = 0;
-    photo.freeVelocity = {
-      x: THREE.MathUtils.clamp(photo.grabVelocity.x * 0.24, -3.4, 3.4),
-      y: THREE.MathUtils.clamp(photo.grabVelocity.y * 0.24, -3.4, 3.4),
-      z: THREE.MathUtils.clamp(photo.grabVelocity.z * 0.24, -3.4, 3.4),
-    };
+    photo.freeVelocity = null;
     photo.grabVelocity.set(0, 0, 0);
+    this.setOpen(photo, 0);
+    photo.orbitReadyAt = performance.now() + 900;
 
     this.grabbed = null;
     this.grabbedId = null;
@@ -963,6 +1122,8 @@ export class PhotoInteraction {
     this.photos.forEach((photo) => {
       photo.freeVelocity = null;
       photo.grabbed = false;
+      this.setOpen(photo, 0);
+      photo.orbitReadyAt = performance.now() + 700;
       gsap.killTweensOf(photo.anchor);
     });
 
@@ -1005,8 +1166,22 @@ export class PhotoInteraction {
   update(time, dt, camera) {
     this.camera = camera;
     this.updateCursor(time, dt);
+    const now = performance.now();
 
-    this.photos.forEach((photo) => {
+    this.photos.forEach((photo, index) => {
+      const idle = !photo.grabbed && !photo.focused && !this.tossing;
+      if (idle && now > (photo.orbitReadyAt || 0)) {
+        const target = this.positionForSlot(this.getSlotFor(index));
+        photo.base = target;
+        const follow = 1 - Math.exp(-4.2 * dt);
+        photo.anchor.x += (target.x - photo.anchor.x) * follow;
+        photo.anchor.y += (target.y - photo.anchor.y) * follow;
+        photo.anchor.z += (target.z - photo.anchor.z) * follow;
+        photo.anchor.scale += (target.scale - photo.anchor.scale) * follow;
+        photo.orbScale += (target.scale * 1.25 - photo.orbScale) * follow;
+        photo.anchor.tilt += (target.tilt - photo.anchor.tilt) * follow;
+      }
+
       if (photo.grabbed) {
         const close = 1 - Math.exp(-18 * dt);
         photo.anchor.x += (photo.grabTarget.x - photo.anchor.x) * close;
@@ -1051,8 +1226,9 @@ export class PhotoInteraction {
 
       photo.opacity = damp(photo.opacity, photo.targetOpacity, 8.0, dt);
       photo.selected = damp(photo.selected, photo.targetSelected, 7.0, dt);
-      photo.photoMaterial.uniforms.uOpacity.value = photo.opacity;
-      photo.frameMaterial.uniforms.uOpacity.value = photo.opacity;
+      const open = THREE.MathUtils.clamp(photo.open, 0, 1.05);
+      photo.photoMaterial.uniforms.uOpacity.value = photo.opacity * Math.min(1, open);
+      photo.frameMaterial.uniforms.uOpacity.value = photo.opacity * Math.min(1, open);
       photo.photoMaterial.uniforms.uSelected.value = photo.selected;
       photo.frameMaterial.uniforms.uSelected.value = photo.selected;
       photo.photoMaterial.uniforms.uTime.value = time;
@@ -1075,10 +1251,25 @@ export class PhotoInteraction {
         1 - Math.exp(-9 * dt),
       );
 
-      photo.card.scale.setScalar(Math.max(0.001, photo.anchor.scale));
+      photo.card.visible = open > 0.015;
+      photo.orb.visible = open < 0.985;
+      photo.card.scale.setScalar(Math.max(0.001, photo.anchor.scale * Math.max(0, open)));
+      photo.orb.scale.setScalar(Math.max(0.001, photo.orbScale * Math.max(0, 1 - open)));
       photo.card.rotation.z =
         photo.anchor.tilt +
         (photo.focused || photo.grabbed ? 0 : Math.sin(time * 0.4 + photo.phase) * 0.012);
+
+      const shouldHitCard = open > 0.68;
+      if (photo.hitCard !== shouldHitCard) {
+        photo.hitCard = shouldHitCard;
+        if (shouldHitCard) {
+          this.hitMeshes = this.hitMeshes.filter((hit) => hit !== photo.sphere);
+          if (!this.hitMeshes.includes(photo.mesh)) this.hitMeshes.push(photo.mesh);
+        } else {
+          this.hitMeshes = this.hitMeshes.filter((hit) => hit !== photo.mesh);
+          if (!this.hitMeshes.includes(photo.sphere)) this.hitMeshes.push(photo.sphere);
+        }
+      }
     });
   }
 
@@ -1089,8 +1280,13 @@ export class PhotoInteraction {
   dispose() {
     this.photos.forEach((photo) => {
       gsap.killTweensOf(photo.anchor);
+      gsap.killTweensOf(photo);
       photo.frame.geometry.dispose();
       photo.mesh.geometry.dispose();
+      photo.orb.traverse((child) => {
+        if (child.geometry) child.geometry.dispose();
+      });
+      photo.orbMaterials.forEach((material) => material.dispose());
       photo.frameMaterial.dispose();
       photo.photoMaterial.dispose();
       photo.texture.dispose();
@@ -1099,6 +1295,7 @@ export class PhotoInteraction {
     this.hitMeshes = [];
     this.cursorMaterial.dispose();
     this.cursorTexture.dispose();
+    this.orbGlowTexture.dispose();
     this.root.clear();
   }
 }

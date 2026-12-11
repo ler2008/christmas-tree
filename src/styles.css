@@ -1450,8 +1450,8 @@ body.is-ready .loader {
   }
 
   .tool {
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
   }
 
   .tool svg {
@@ -1646,7 +1646,7 @@ body.is-ready .loader {
   }
 
   .tool {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
   }
 }

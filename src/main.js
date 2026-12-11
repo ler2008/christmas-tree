@@ -16,6 +16,7 @@ const dom = {
   uploadBtn: $('#uploadBtn'),
   heroUpload: $('#heroUpload'),
   heroGesture: $('#heroGesture'),
+  asciiBtn: $('#asciiBtn'),
   gestureBtn: $('#gestureBtn'),
   musicBtn: $('#musicBtn'),
   playBtn: $('#playBtn'),
@@ -50,6 +51,7 @@ const uiState = {
   lastHoverCheck: 0,
   demoTipShown: false,
   lastGrabMissAt: 0,
+  asciiMode: false,
 };
 
 let scene;
@@ -131,7 +133,7 @@ async function enableGestures() {
   try {
     await gesture.enable();
     uiState.cameraOpen = true;
-    showToast('手势已开启 · 张手打散 / 握拳合拢 / 移动旋转 / 捏合抓取', 4600);
+    showToast('手势已开启 · 张手打散 / 握拳合拢 / 移动旋转 / 捏合看照片', 4600);
   } catch (error) {
     console.error(error);
     uiState.cameraOpen = false;
@@ -196,7 +198,7 @@ function handleGesture(event) {
       const grabbed = gallery.beginGrab(event.ndc);
       if (!grabbed && now - uiState.lastGrabMissAt > 2600) {
         uiState.lastGrabMissAt = now;
-        showToast('把食指光标放到照片上，再捏合抓取', 2800);
+        showToast('把食指光标放到金色小球上，再捏合打开', 2800);
       }
       break;
     }
@@ -215,6 +217,17 @@ function bindEvents() {
   dom.heroGesture.addEventListener('click', () => {
     if (uiState.cameraOpen || uiState.cameraRequested) closeGestures();
     else enableGestures();
+  });
+  dom.asciiBtn.addEventListener('click', () => {
+    uiState.asciiMode = !uiState.asciiMode;
+    scene.tree.setAsciiMode(uiState.asciiMode);
+    dom.asciiBtn.setAttribute('aria-pressed', String(uiState.asciiMode));
+    showToast(
+      uiState.asciiMode
+        ? 'ASCII 字符模式 · 再点一次回到粒子树'
+        : '回到粉色粒子树',
+      2600,
+    );
   });
   dom.closeCamera.addEventListener('click', closeGestures);
 
