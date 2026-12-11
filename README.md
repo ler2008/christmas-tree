@@ -7,7 +7,7 @@
 
 这是一个以 **Three.js + MediaPipe Hand Landmarker** 为核心的交互式 Web 体验。项目 fork 自 [yftan/christmas-tree](https://github.com/yftan/christmas-tree)，在原作“手势 + 照片云”的基础上重构了渲染、照片交互和状态机：
 
-- **Tree / Scatter 双状态**：每个粒子保存树形与星尘两组坐标；GSAP 只驱动一个 `uMorph` 标量，GPU 在顶点着色器里完成 3 万粒子的迁移。
+- **Tree / Scatter 双状态**：每个粒子保存树形与星尘两组坐标；GSAP 只驱动一个 `uMorph` 标量，GPU 在顶点着色器里完成 4.6 万粒子的迁移。
 - **金色照片球**：照片嵌在金色 3D 小球里挂在树冠上；捏合后小球展开成 2D 相框，松手收回。
 - **手势状态机**：`NONE / OPEN / FIST` 三种核心状态，`OPEN` 打散、`FIST` 合拢，横向移动旋转，捏合只处理照片；抓取期间其他手势被锁定，避免误触。
 
@@ -37,7 +37,8 @@
 
 ## 功能
 
-- **粒子圣诞树**：粉白锥体体积粒子 + 一条香槟金灯带（暖色灯泡），桌面端约 3 万粒子；单次 `THREE.Points` 绘制。
+- **粒子圣诞树**：粉白锥体体积粒子 + 一条香槟金灯带（暖色灯泡），桌面端约 4.6 万粒子、移动端约 2.5 万；单次 `THREE.Points` 绘制。
+- **柔光层**：Bloom 半径加大配合树后暖色光晕与一层呼吸感的 CSS 柔光，粒子边缘由硬点变成带光晕的软点。
 - **圣诞装饰**：金黄 / 玫瑰 / 珍珠 / 绯红小球随机挂在锥面上，与照片球同一套材质语言。
 - **星尘模式**：张开手掌打散、握拳合拢，两个状态间平滑迁移，星尘状态有差速旋涡与自由浮动。
 - **发光相框**：Shader 绘制圆角发光边框，照片从中心缓动飞入，轻微上下漂浮。
@@ -271,7 +272,7 @@ gsap.to(photo, {
 ```js
 tree: { height: 9.5, baseRadius: 3.55, turns: 5.65 }
 photos: { maxDesktop: 20, maxMobile: 20 }
-bloom: { strength: 0.68, radius: 0.52, threshold: 0.86 }
+bloom: { strength: 0.72, radius: 0.6, threshold: 0.9 }
 gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 ```
 
@@ -291,6 +292,7 @@ gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 ## 性能与安全
 
 - 桌面 DPR 上限 2，移动端 1.8；移动端 Bloom 强度更低。
+- 粒子树一次 `THREE.Points` 绘制 4.6 万（桌面）/ 2.5 万（移动）个点；单点着色器只是圆形光晕，没有额外纹理采样。
 - 粒子树、雪、星空、地面各自是独立 `Points`；照片每张 2 个 mesh。
 - 手势识别在 Worker 中执行，不占用主线程渲染；识别循环与渲染循环解耦。
 - 命中检测只在渲染帧做最多 20 个金色小球 Raycaster，成本可忽略。

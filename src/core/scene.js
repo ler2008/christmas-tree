@@ -49,7 +49,7 @@ export class ChristmasScene {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(1, 1),
-      this.isMobile ? 0.58 : CONFIG.bloom.strength,
+      this.isMobile ? 0.7 : CONFIG.bloom.strength,
       CONFIG.bloom.radius,
       CONFIG.bloom.threshold,
     );
@@ -118,7 +118,7 @@ export class ChristmasScene {
 
     this.tree = new ParticleTree({
       isMobile: this.isMobile,
-      count: this.isMobile ? 15000 : 30000,
+      count: this.isMobile ? 25000 : 46000,
     });
     this.scene.add(this.tree.group);
 
@@ -255,7 +255,7 @@ export class ChristmasScene {
     this.starfield.setPixelRatio(dpr);
     this.ground.setPixelRatio(dpr);
 
-    this.bloomPass.strength = mobile ? 0.58 : CONFIG.bloom.strength;
+    this.bloomPass.strength = mobile ? 0.7 : CONFIG.bloom.strength;
 
     this.gallery?.handleResize(this.getLayout());
   }

@@ -44,8 +44,8 @@ const vertexShader = /* glsl */ `
     vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
     float twinkle = 0.62 + 0.38 * sin(uTime * (1.05 + aGlow * 1.9) + aPhase * 6.28318);
 
-    vColor = aColor * (0.5 + twinkle * 0.4) * (0.84 + aGlow * 0.96) * (1.0 + morph * 0.16);
-    vAlpha = (0.3 + twinkle * 0.36) * (0.68 + aGlow * 0.4) * (1.0 - morph * 0.14);
+    vColor = aColor * (0.51 + twinkle * 0.4) * (0.85 + aGlow * 0.96) * (1.0 + morph * 0.16);
+    vAlpha = (0.31 + twinkle * 0.37) * (0.69 + aGlow * 0.4) * (1.0 - morph * 0.14);
     vPhase = aPhase;
 
     float sizeBoost = 1.0 + morph * 0.24;
@@ -65,7 +65,7 @@ const fragmentShader = /* glsl */ `
 
     float halo = 1.0 - smoothstep(0.03, 0.5, dist);
     float core = 1.0 - smoothstep(0.0, 0.18, dist);
-    float alpha = halo * 0.34 + core * 0.9;
+    float alpha = halo * 0.36 + core * 0.92;
     if (alpha < 0.008) discard;
 
     gl_FragColor = vec4(vColor, alpha * vAlpha);
@@ -138,8 +138,8 @@ export class ParticleTree {
     const phases = new Float32Array(particleCount);
     const glows = new Float32Array(particleCount);
 
-    const ribbonPoints = Math.floor(particleCount * 0.19);
-    const bodyPoints = Math.floor(particleCount * 0.6);
+    const ribbonPoints = Math.floor(particleCount * 0.2);
+    const bodyPoints = Math.floor(particleCount * 0.64);
     const fillPoints = particleCount - ribbonPoints - bodyPoints;
     const tau = Math.PI * 2;
 
@@ -188,11 +188,11 @@ export class ParticleTree {
         ? 1 - Math.pow(Math.random(), 2.4) * 0.11
         : 0.16 + Math.random() * 0.74;
       const radius = settings.baseRadius * (1 - t) * radial + (Math.random() - 0.5) * 0.055;
-      const sparkle = Math.random() < 0.015;
+      const sparkle = Math.random() < 0.02;
 
       writeParticle(i, t, angle, Math.max(0.03, radius), {
         color: pickColor(TREE_PALETTE, CUMULATIVE_TREE),
-        size: sparkle ? 1.4 + Math.random() * 1.2 : 0.38 + Math.random() * 0.72,
+        size: sparkle ? 1.45 + Math.random() * 1.2 : 0.4 + Math.random() * 0.68,
         glow: sparkle ? 1 : 0.1 + Math.random() * 0.34,
         yJitter: 0.1,
       });
@@ -216,10 +216,10 @@ export class ParticleTree {
       writeParticle(index, t, angle, Math.max(0.03, radius), {
         color: bulb ? BULB_COLOR : pickColor(RIBBON_PALETTE, CUMULATIVE_RIBBON),
         size: bulb
-          ? 1.05 + Math.random() * 0.7
+          ? 1.1 + Math.random() * 0.7
           : sparkle
-            ? 0.95 + Math.random() * 0.6
-            : 0.42 + Math.random() * 0.5,
+            ? 1.0 + Math.random() * 0.6
+            : 0.45 + Math.random() * 0.5,
         glow: bulb ? 0.9 : sparkle ? 0.85 : 0.48 + Math.random() * 0.22,
         yJitter: 0.18,
         ripple: 0.55,
@@ -235,7 +235,7 @@ export class ParticleTree {
 
       writeParticle(index, t, angle, Math.max(0.02, radius), {
         color: pickColor(TREE_PALETTE, CUMULATIVE_TREE),
-        size: 0.22 + Math.random() * 0.5,
+        size: 0.26 + Math.random() * 0.52,
         glow: 0.04 + Math.random() * 0.14,
         yJitter: 0.12,
         ripple: 0.7,

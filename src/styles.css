@@ -152,6 +152,68 @@ a {
   pointer-events: none;
 }
 
+/* Soft warm light that sits between the canvas and the vignette. It keeps the
+   bloom from reading as hard-edged dots and gives the whole scene a gentle
+   sunrise-in-the-snow glow. */
+.glow-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      46% 48% at 62% 42%,
+      rgba(255, 222, 218, 0.055),
+      rgba(255, 162, 188, 0.025) 44%,
+      rgba(255, 120, 150, 0) 72%
+    ),
+    radial-gradient(
+      52% 34% at 63% 88%,
+      rgba(255, 190, 158, 0.045),
+      rgba(255, 140, 150, 0) 70%
+    ),
+    radial-gradient(
+      30% 26% at 68% 12%,
+      rgba(255, 214, 190, 0.03),
+      rgba(255, 170, 180, 0) 76%
+    );
+  mix-blend-mode: screen;
+  animation: veil-breathe 11s ease-in-out infinite alternate;
+}
+
+@keyframes veil-breathe {
+  from {
+    opacity: 0.62;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  .glow-veil {
+    background:
+      radial-gradient(
+        56% 42% at 50% 40%,
+        rgba(255, 222, 218, 0.05),
+        rgba(255, 162, 188, 0.022) 46%,
+        rgba(255, 120, 150, 0) 74%
+      ),
+      radial-gradient(
+        62% 30% at 50% 86%,
+        rgba(255, 190, 158, 0.04),
+        rgba(255, 140, 150, 0) 72%
+      );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glow-veil {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
 .vignette {
   background:
     radial-gradient(ellipse at 62% 42%, transparent 22%, rgba(4, 3, 7, 0.18) 56%, rgba(2, 1, 4, 0.62) 100%),

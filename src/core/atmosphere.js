@@ -219,21 +219,21 @@ export function createHaze() {
 
   const haloMaterial = new THREE.SpriteMaterial({
     map: glowTexture,
-    color: 0xffa7b6,
+    color: 0xffb7c2,
     transparent: true,
-    opacity: 0.09,
+    opacity: 0.13,
     depthWrite: false,
     depthTest: true,
     blending: THREE.AdditiveBlending,
     toneMapped: false,
   });
   const halo = new THREE.Sprite(haloMaterial);
-  halo.scale.set(18, 16, 1);
+  halo.scale.set(22, 19, 1);
   halo.position.set(0, 1.3, -8.5);
   halo.renderOrder = 0;
   group.add(halo);
 
-  const beamGeometry = new THREE.PlaneGeometry(5.6, 17);
+  const beamGeometry = new THREE.PlaneGeometry(6.6, 17);
   const beamMaterial = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -258,7 +258,7 @@ export function createHaze() {
         float body = exp(-x * x * 5.0) * vertical;
         float pulse = 0.78 + 0.22 * sin(uTime * 0.34 + vUv.y * 6.0);
         vec3 color = mix(uColorA, uColorB, vUv.y);
-        gl_FragColor = vec4(color, body * 0.055 * pulse);
+        gl_FragColor = vec4(color, body * 0.072 * pulse);
       }
     `,
     transparent: true,
@@ -274,7 +274,7 @@ export function createHaze() {
   return {
     group,
     update(time) {
-      haloMaterial.opacity = 0.075 + Math.sin(time * 0.28) * 0.01;
+      haloMaterial.opacity = 0.11 + Math.sin(time * 0.28) * 0.014;
       beamMaterial.uniforms.uTime.value = time;
     },
     dispose() {
