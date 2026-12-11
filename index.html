@@ -14,7 +14,7 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="NOËL" />
     <meta property="og:locale" content="zh_CN" />
-    <meta property="og:title" content="NOËL · 把回忆挂进星光里" />
+    <meta property="og:title" content="Merry Christmas · NOËL" />
     <meta property="og:description" content="一棵会发光的粒子圣诞树。放入照片，让回忆悬浮在粉色星光里；张开手打散，握拳合拢。" />
     <meta property="og:url" content="https://ler2008.github.io/christmas-tree/" />
     <meta property="og:image" content="https://ler2008.github.io/christmas-tree/preview.jpg" />
@@ -22,7 +22,7 @@
     <meta property="og:image:height" content="750" />
     <meta property="og:image:alt" content="NOËL 粒子光效圣诞树预览" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="NOËL · 把回忆挂进星光里" />
+    <meta name="twitter:title" content="Merry Christmas · NOËL" />
     <meta name="twitter:description" content="一棵会发光的粒子圣诞树。放入照片，让回忆悬浮在粉色星光里。" />
     <meta name="twitter:image" content="https://ler2008.github.io/christmas-tree/preview.jpg" />
     <meta name="twitter:image:alt" content="NOËL 粒子光效圣诞树预览" />
@@ -30,10 +30,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="NOËL" />
-    <title>NOËL · 把回忆挂进星光里</title>
+    <title>Merry Christmas · NOËL</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="./fonts/cormorant-garamond-500.ttf" as="font" type="font/ttf" crossorigin />
     <link rel="preload" href="./fonts/cormorant-garamond-italic-500.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="./fonts/great-vibes-400.ttf" as="font" type="font/ttf" crossorigin />
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body class="is-loading">
@@ -101,10 +102,11 @@
 
     <main class="hero" id="hero">
       <p class="eyebrow"><span aria-hidden="true"></span> 2026 · YOUR PRIVATE CONSTELLATION</p>
-      <h1>
-        <span>把回忆，</span>
-        <em>挂进星光里。</em>
+      <h1 class="hero-title">
+        <span class="hero-script">Merry Christmas</span>
+        <span class="hero-tagline">把回忆，挂进星光里。</span>
       </h1>
+      <div class="hero-flourish" aria-hidden="true"></div>
       <p class="lede">
         一棵只属于你的粒子圣诞树。放入照片，让它们在粉色星光里漂浮、发光，等一只手来轻轻转动。
       </p>
@@ -296,7 +298,7 @@
 
         button.addEventListener('click', async () => {
           const payload = {
-            title: 'NOËL · 把回忆挂进星光里',
+            title: 'Merry Christmas · NOËL',
             text: '一棵会发光的粒子圣诞树，放照片、用手势打散它。',
             url: shareUrl,
           };

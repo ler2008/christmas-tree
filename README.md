@@ -38,6 +38,7 @@
 ## 功能
 
 - **粒子圣诞树**：粉白锥体体积粒子 + 一条香槟金灯带（暖色灯泡），桌面端约 4.6 万粒子、移动端约 2.5 万；单次 `THREE.Points` 绘制。
+- **封面艺术字**：主标题是 Great Vibes 手写体 “Merry Christmas”，香槟金渐变描金、外发光与缓慢流转的高光，下方保留「把回忆，挂进星光里」作为副题。
 - **柔光层**：Bloom 半径加大配合树后暖色光晕与一层呼吸感的 CSS 柔光，粒子边缘由硬点变成带光晕的软点。
 - **圣诞装饰**：金黄 / 玫瑰 / 珍珠 / 绯红小球随机挂在锥面上，与照片球同一套材质语言。
 - **星尘模式**：张开手掌打散、握拳合拢，两个状态间平滑迁移，星尘状态有差速旋涡与自由浮动。
@@ -117,7 +118,7 @@ pnpm build
 │       └── gesture-worker.js     # 独立识别线程（CPU delegate）
 ├── public/                       # 源码构建使用的公开资源
 │   ├── audio/midnight-clear.mp3    # 默认曲目（可替换）
-│   ├── fonts/                    # 本地 Cormorant Garamond + Manrope
+│   ├── fonts/                    # 本地 Cormorant Garamond + Manrope + Great Vibes
 │   └── mediapipe/
 │       ├── hand_landmarker.task  # 本地 Hand Landmarker 模型
 │       └── wasm/                 # 本地 tasks-vision WASM
@@ -331,5 +332,6 @@ headless CPU 环境下识别约为 5fps，这是 SwiftShader/CPU 测试环境的
 - 原始 fork：[yftan/christmas-tree](https://github.com/yftan/christmas-tree)
 - 视觉参考：[electronicminer/gesture-Christmas_tree-3d_with_photo](https://github.com/electronicminer/gesture-Christmas_tree-3d_with_photo)
 - [Three.js](https://threejs.org/) · [MediaPipe Tasks Vision](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) · [GSAP](https://gsap.com/) · [Vite](https://vite.dev/)
+- 字体：[Cormorant Garamond](https://fonts.google.com/specimen/Cormorant+Garamond) · [Manrope](https://fonts.google.com/specimen/Manrope) · [Great Vibes](https://fonts.google.com/specimen/Great+Vibes)（SIL OFL 1.1，许可证随字体放在 `public/fonts/great-vibes-OFL.txt`）
 
 本项目以 MIT License 发布，详见 [LICENSE](LICENSE)。默认音乐 `It Came Upon a Midnight Clear` 由 Kevin MacLeod 创作，来自 incompetech.com，采用 CC BY 4.0 许可，页面播放器中保留了作者署名；示例照片为运行时生成的抽象占位图，上传真实照片后自动替换。

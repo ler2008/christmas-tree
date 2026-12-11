@@ -46,6 +46,14 @@
   src: url('/fonts/manrope-600.ttf') format('truetype');
 }
 
+@font-face {
+  font-family: 'Great Vibes';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/great-vibes-400.ttf') format('truetype');
+}
+
 :root {
   --ink: #050408;
   --ink-soft: #0b070d;
@@ -61,6 +69,7 @@
   --glass: rgba(13, 8, 13, 0.62);
   --glass-deep: rgba(8, 5, 9, 0.84);
   --font-display: 'Cormorant Garamond', 'Bodoni 72', Didot, Georgia, 'Songti SC', STSong, serif;
+  --font-script: 'Great Vibes', 'Cormorant Garamond', 'Segoe Script', cursive;
   --font-ui: Manrope, 'Avenir Next', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
@@ -439,36 +448,98 @@ body.music-playing .eq i {
   background: linear-gradient(90deg, transparent, var(--gold));
 }
 
+/* The cover is deliberately a piece of lettering rather than a headline: a
+   calligraphic "Merry Christmas" filled with champagne gold, lit from behind,
+   with a slow sheen that travels across the strokes. */
 .hero h1 {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: clamp(48px, 4.6vw, 70px);
-  font-weight: 500;
-  line-height: 0.94;
-  letter-spacing: -0.025em;
-  text-wrap: balance;
-  text-shadow: 0 10px 48px rgba(6, 2, 8, 0.8);
+  font-family: var(--font-script);
+  font-weight: 400;
+  line-height: 1.02;
 }
 
-.hero h1 span,
-.hero h1 em {
+.hero-script {
   display: block;
+  padding-right: 0.06em;
+  font-family: var(--font-script);
+  font-size: clamp(46px, 5.2vw, 74px);
+  line-height: 1.04;
   white-space: nowrap;
+  background: linear-gradient(
+    104deg,
+    #ffeccb 0%,
+    #ffd08a 20%,
+    #fff7e4 42%,
+    #ffc978 62%,
+    #ffe2b0 82%,
+    #f4b878 100%
+  );
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  filter:
+    drop-shadow(0 0 12px rgba(255, 190, 120, 0.35))
+    drop-shadow(0 10px 30px rgba(255, 130, 90, 0.18));
   opacity: 0;
-  transform: translateY(24px);
-  animation: enter-up 1.2s var(--ease-out) forwards;
+  transform: translateY(26px);
+  animation:
+    enter-up 1.2s var(--ease-out) 0.46s forwards,
+    hero-sheen 9s ease-in-out 1.6s infinite alternate;
 }
 
-.hero h1 span {
-  animation-delay: 0.46s;
+@supports not ((background-clip: text) or (-webkit-background-clip: text)) {
+  .hero-script {
+    background: none;
+    color: #ffddab;
+  }
 }
 
-.hero h1 em {
+.hero-tagline {
+  display: block;
+  margin-top: 12px;
   color: var(--blush-soft);
+  font-family: var(--font-display);
+  font-size: clamp(16px, 1.5vw, 20px);
   font-style: italic;
   font-weight: 500;
-  text-shadow: 0 0 38px rgba(255, 126, 160, 0.2);
-  animation-delay: 0.58s;
+  letter-spacing: 0.06em;
+  text-shadow: 0 0 26px rgba(255, 126, 160, 0.25);
+  opacity: 0;
+  transform: translateY(18px);
+  animation: enter-up 1.1s var(--ease-out) 0.62s forwards;
+}
+
+.hero-flourish {
+  position: relative;
+  width: 178px;
+  height: 1px;
+  margin: 18px 0 0;
+  background: linear-gradient(90deg, rgba(255, 214, 160, 0.7), rgba(255, 214, 160, 0.04));
+  opacity: 0;
+  transform: translateY(12px);
+  animation: enter-up 1s var(--ease-out) 0.74s forwards;
+}
+
+.hero-flourish::after {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 5px;
+  height: 5px;
+  background: var(--gold);
+  box-shadow: 0 0 10px rgba(255, 214, 160, 0.85);
+  content: '';
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+@keyframes hero-sheen {
+  from {
+    background-position: 0% 0;
+  }
+  to {
+    background-position: 100% 0;
+  }
 }
 
 .lede {
@@ -1359,8 +1430,8 @@ body.is-ready .loader {
     width: min(400px, 34vw);
   }
 
-  .hero h1 {
-    font-size: clamp(44px, 4.8vw, 64px);
+  .hero-script {
+    font-size: clamp(42px, 4.8vw, 62px);
   }
 
   .memory-count {
@@ -1430,8 +1501,12 @@ body.is-ready .loader {
     transform: none;
   }
 
-  .hero h1 {
-    font-size: clamp(40px, 8vw, 58px);
+  .eyebrow {
+    display: none;
+  }
+
+  .hero-script {
+    font-size: clamp(38px, 8vw, 56px);
   }
 
   .lede {
@@ -1527,8 +1602,8 @@ body.is-ready .loader {
     width: calc(100vw - 40px);
   }
 
-  .hero h1 {
-    font-size: clamp(37px, 11.2vw, 50px);
+  .hero-script {
+    font-size: clamp(38px, 12.6vw, 54px);
   }
 
   .eyebrow {
@@ -1621,8 +1696,8 @@ body.is-ready .loader {
 }
 
 @media (max-height: 700px) and (min-width: 901px) {
-  .hero h1 {
-    font-size: clamp(44px, 4.6vw, 60px);
+  .hero-script {
+    font-size: clamp(40px, 4.8vw, 60px);
   }
 
   .hero {
@@ -1667,8 +1742,9 @@ body.is-ready .loader {
     transition-duration: 0.01ms !important;
   }
 
-  .hero h1 span,
-  .hero h1 em,
+  .hero-script,
+  .hero-tagline,
+  .hero-flourish,
   .eyebrow,
   .lede,
   .hero-actions,
