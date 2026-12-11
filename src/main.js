@@ -69,7 +69,7 @@ function showToast(message, duration = 2800) {
   }, duration);
 }
 
-function setFocusUi(active, index = 0, total = 0) {
+function setFocusUi(active, index = 0, total = 0, label = '凝望中') {
   dom.body.classList.toggle('is-focus', active);
   dom.focusUi.hidden = !active;
 
@@ -77,7 +77,7 @@ function setFocusUi(active, index = 0, total = 0) {
     const paddedIndex = String(index + 1).padStart(2, '0');
     const paddedTotal = String(total).padStart(2, '0');
     dom.focusNumber.textContent = paddedIndex;
-    dom.focusMeta.textContent = `/ ${paddedTotal} · 凝望中`;
+    dom.focusMeta.textContent = `/ ${paddedTotal} · ${label}`;
   }
 }
 
@@ -258,10 +258,13 @@ function bindEvents() {
     audio.setVolume(Number(dom.volume.value) / 100);
   });
 
-  dom.exitFocus.addEventListener('click', () => gallery.clearFocus());
+  dom.exitFocus.addEventListener('click', () => {
+    if (gallery.isGrabbing) gallery.endGrab();
+    else gallery.clearFocus();
+  });
 
   dom.stage.addEventListener('click', (event) => {
-    if (scene.dragMoved > 4) return;
+    if (scene.dragMoved > 4 || gallery.isGrabbing) return;
     const id = scene.pickPhoto(event.clientX, event.clientY);
     if (id) gallery.focus(id);
     else gallery.clearFocus();
@@ -277,7 +280,8 @@ function bindEvents() {
 
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      if (gallery.getState().focused) gallery.clearFocus();
+      if (gallery.isGrabbing) gallery.endGrab();
+      else if (gallery.getState().focused) gallery.clearFocus();
       else if (uiState.cameraOpen) closeGestures();
     }
   });
@@ -343,6 +347,14 @@ async function init() {
     gallery = new PhotoInteraction({
       scene,
       onFocusChange: (active, index, total) => setFocusUi(active, index, total),
+      onGrabChange: (active, photo) => {
+        if (active && photo) {
+          const index = gallery.photos.indexOf(photo);
+          setFocusUi(true, index, gallery.photos.length, '捏合中');
+        } else {
+          setFocusUi(false);
+        }
+      },
       onCountChange: setMemoryCount,
     });
     scene.setGallery(gallery);
