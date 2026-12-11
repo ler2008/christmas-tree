@@ -6,9 +6,10 @@ export const CONFIG = {
     turns: 5.65,
   },
   photos: {
-    maxDesktop: 8,
-    maxMobile: 6,
+    maxDesktop: 20,
+    maxMobile: 20,
     maxTextureSize: 1400,
+    maxTextureSizeMobile: 1024,
   },
   camera: {
     distanceDesktop: 18.2,
@@ -23,9 +24,9 @@ export const CONFIG = {
     threshold: 0.86,
   },
   audio: {
-    defaultTrack: 'audio/time-machine.mp3',
-    title: 'time machine (feat. aren park)',
-    artist: 'mj apanay · aren park',
+    defaultTrack: 'audio/midnight-clear.mp3',
+    title: 'It Came Upon a Midnight Clear',
+    artist: 'Kevin MacLeod · incompetech.com',
   },
   gestures: {
     detectIntervalMs: 72,

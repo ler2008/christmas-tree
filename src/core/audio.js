@@ -55,7 +55,7 @@ export class AudioManager extends EventTarget {
         new CustomEvent('failure', {
           detail: {
             message: this.isDefault
-              ? '默认音乐未找到，请检查 public/audio/time-machine.mp3 或上传本地音乐。'
+              ? `默认音乐未找到，请检查 public/${CONFIG.audio.defaultTrack} 或上传本地音乐。`
               : '这段音频无法播放，请换一个 MP3 / WAV 文件。',
             code: this.audio.error?.code || 0,
           },
@@ -98,7 +98,7 @@ export class AudioManager extends EventTarget {
         this.dispatchEvent(
           new CustomEvent('failure', {
             detail: {
-              message: '默认音乐未找到，请检查 public/audio/time-machine.mp3 或上传本地音乐。',
+              message: `默认音乐未找到，请检查 public/${CONFIG.audio.defaultTrack} 或上传本地音乐。`,
               error,
             },
           }),

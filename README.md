@@ -44,8 +44,8 @@
 - **捏合查看**：指尖光标 → Raycaster 命中金色小球 → 小球展开成 2D 照片 → 松手收回。
 - **凝望模式**：鼠标点击金色小球也会展开成 2D 照片；`Esc` 或点击空白返回。
 - **氛围层**：树顶星芒、星空、飘雪、地面光斑、体积雾光、`UnrealBloomPass` 后处理。
-- **本地照片**：手机可从相册或相机添加，桌面端支持多选 JPG / PNG / WebP / AVIF；浏览器内生成纹理，不上传服务器。
-- **音乐**：默认曲目 `time machine (feat. aren park)` — mj apanay & aren park，3:45 完整版；支持播放/暂停、进度、音量、本地音频上传。
+- **本地照片**：最多 20 张，手机可从相册或相机添加，桌面端支持多选 JPG / PNG / WebP / AVIF；浏览器内生成纹理，不上传服务器。
+- **音乐**：默认曲目 `It Came Upon a Midnight Clear` — Kevin MacLeod（incompetech.com），4:25 温馨钢琴与弦乐；支持播放/暂停、进度、音量、本地音频上传。
 - **响应式**：1440 / 1024 / 768 / 390 / 320 宽度均已完成布局检查。
 - **摄像头授权引导**：权限被拒时弹出分平台步骤（Safari / Chrome / 微信 / 桌面），可一键重试。
 - **本地优先**：字体、WASM、模型、默认音乐全部在 `public/` 内，运行时不依赖 CDN。
@@ -115,7 +115,7 @@ pnpm build
 │       ├── GestureController.js  # MediaPipe 状态机、NDC、查看事件
 │       └── gesture-worker.js     # 独立识别线程（CPU delegate）
 ├── public/                       # 源码构建使用的公开资源
-│   ├── audio/time-machine.mp3    # 默认曲目（可替换）
+│   ├── audio/midnight-clear.mp3    # 默认曲目（可替换）
 │   ├── fonts/                    # 本地 Cormorant Garamond + Manrope
 │   └── mediapipe/
 │       ├── hand_landmarker.task  # 本地 Hand Landmarker 模型
@@ -257,11 +257,11 @@ gsap.to(photo, {
 
 ### 替换默认音乐
 
-`public/audio/time-machine.mp3` 是 `time machine (feat. aren park)`（mj apanay / aren park）的 3:45 完整音频，来自用户指定的抖音作品 BGM。
+`public/audio/midnight-clear.mp3` 是 Kevin MacLeod 的 `It Came Upon a Midnight Clear`（钢琴 / 小提琴 / 英国管，78 BPM，4:25），来自 incompetech.com，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可；署名信息已显示在页面播放器里。
 
-版权归原作者所有，本仓库仅作个人礼物页面使用；如果你要换掉它：
+如果你要换掉它：
 
-1. 覆盖 `public/audio/time-machine.mp3`；
+1. 覆盖 `public/audio/midnight-clear.mp3`；
 2. 或直接在页面里点击音乐旁的「上传」按钮，本地播放，不会上传到任何服务器。
 
 ### 调整参数
@@ -270,7 +270,7 @@ gsap.to(photo, {
 
 ```js
 tree: { height: 9.5, baseRadius: 3.55, turns: 5.65 }
-photos: { maxDesktop: 8, maxMobile: 6 }
+photos: { maxDesktop: 20, maxMobile: 20 }
 bloom: { strength: 0.68, radius: 0.52, threshold: 0.86 }
 gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 ```
@@ -293,7 +293,7 @@ gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 - 桌面 DPR 上限 2，移动端 1.8；移动端 Bloom 强度更低。
 - 粒子树、雪、星空、地面各自是独立 `Points`；照片每张 2 个 mesh。
 - 手势识别在 Worker 中执行，不占用主线程渲染；识别循环与渲染循环解耦。
-- 命中检测只在渲染帧做最多 8 个金色小球 Raycaster，成本可忽略。
+- 命中检测只在渲染帧做最多 20 个金色小球 Raycaster，成本可忽略。
 - 所有照片在浏览器本地处理；摄像头画面只用于本地手势识别，不录制、不上传。
 - 运行时没有 CDN 依赖，字体/音乐/模型/WASM 都在本地 `public/` 中。
 
@@ -305,7 +305,8 @@ gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 
 - 1440×900、1024×768、768×1024、390×844、320×568 均无横向溢出，主要 UI 不重叠；
 - 页面加载无 console error、无失败请求；
-- 照片上传、示例照片替换、相框凝望、`Esc` 返回、默认音乐播放、音频上传、拖动旋转、滚轮缩放均通过；
+- 照片上传（一次 20 张）、示例照片替换、相框凝望、`Esc` 返回、默认音乐播放、音频上传、拖动旋转、滚轮缩放均通过；
+- 20 个照片球在 1440×900 与 390×844 下全部落在视口内，球心最近间距 1.13 / 0.96（球体直径约 0.9），不互相穿插；
 - MediaPipe Worker 在开发服务器与生产构建下均成功加载；
 - `OPEN / FIST / pinch` 的分类函数通过合成关键点测试；
 - 状态机 → `ParticleTree` 打散/合拢、手部横移 → 旋转、`pinch` → `beginGrab` → 跟随 → 松手释放的链路通过事件注入测试；
@@ -329,4 +330,4 @@ headless CPU 环境下识别约为 5fps，这是 SwiftShader/CPU 测试环境的
 - 视觉参考：[electronicminer/gesture-Christmas_tree-3d_with_photo](https://github.com/electronicminer/gesture-Christmas_tree-3d_with_photo)
 - [Three.js](https://threejs.org/) · [MediaPipe Tasks Vision](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) · [GSAP](https://gsap.com/) · [Vite](https://vite.dev/)
 
-本项目以 MIT License 发布，详见 [LICENSE](LICENSE)。默认音乐 `time machine (feat. aren park)` 版权归 mj apanay / aren park 所有，仅供个人非商用页面使用；示例照片为运行时生成的抽象占位图，上传真实照片后自动替换。
+本项目以 MIT License 发布，详见 [LICENSE](LICENSE)。默认音乐 `It Came Upon a Midnight Clear` 由 Kevin MacLeod 创作，来自 incompetech.com，采用 CC BY 4.0 许可，页面播放器中保留了作者署名；示例照片为运行时生成的抽象占位图，上传真实照片后自动替换。

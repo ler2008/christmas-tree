@@ -68,24 +68,55 @@ const PHOTO_FRAGMENT = /* glsl */ `
   }
 `;
 
+// Up to 20 baubles hang on the cone. Slots are grouped into height bands with
+// staggered angles so neighbouring balls keep ~1.2 units of clearance on
+// desktop and ~0.95 on mobile (an orb is ~0.9 wide including its gold rim).
+// The order is interleaved down the tree so that the first few photos (the
+// demo set) are already spread from crown to skirt instead of stacked on top.
 const DESKTOP_SLOTS = [
-  { angle: -0.72, y: 4.25, scale: 0.95 },
-  { angle: 0.62, y: 3.05, scale: 0.92 },
-  { angle: 1.55, y: 1.55, scale: 0.9 },
-  { angle: -1.35, y: 0.2, scale: 0.88 },
-  { angle: 2.5, y: 2.55, scale: 0.86 },
-  { angle: -2.3, y: 3.85, scale: 0.84 },
-  { angle: 2.9, y: -0.4, scale: 0.82 },
-  { angle: -0.25, y: 1.25, scale: 0.8 },
+  { angle: -1.6, y: 4.0, scale: 0.85 },
+  { angle: 1.15, y: 2.95, scale: 0.88 },
+  { angle: -1.05, y: 1.85, scale: 0.9 },
+  { angle: 1.5, y: 0.7, scale: 0.92 },
+  { angle: -0.9, y: 4.95, scale: 0.82 },
+  { angle: 2.3, y: -0.8, scale: 0.94 },
+  { angle: 0.55, y: 4.0, scale: 0.85 },
+  { angle: -2.3, y: 2.95, scale: 0.88 },
+  { angle: 1.95, y: 1.85, scale: 0.9 },
+  { angle: 0.4, y: 5.75, scale: 0.8 },
+  { angle: 1.9, y: 4.95, scale: 0.82 },
+  { angle: -1.9, y: -0.8, scale: 0.94 },
+  { angle: 2.55, y: 4.0, scale: 0.85 },
+  { angle: -0.4, y: 2.95, scale: 0.88 },
+  { angle: 0.75, y: 1.85, scale: 0.9 },
+  { angle: -0.6, y: 0.7, scale: 0.92 },
+  { angle: 0.2, y: -0.8, scale: 0.94 },
+  { angle: 2.2, y: 2.95, scale: 0.88 },
+  { angle: 2.9, y: 1.85, scale: 0.9 },
+  { angle: -2.6, y: 0.7, scale: 0.92 },
 ];
 
 const MOBILE_SLOTS = [
-  { angle: -0.7, y: 3.3, scale: 0.86 },
-  { angle: 0.6, y: 2.2, scale: 0.84 },
-  { angle: 1.55, y: 0.8, scale: 0.82 },
-  { angle: -1.35, y: -0.2, scale: 0.8 },
-  { angle: 2.5, y: 1.6, scale: 0.78 },
-  { angle: -2.2, y: 2.8, scale: 0.76 },
+  { angle: -1.5, y: 3.45, scale: 0.82 },
+  { angle: 1.2, y: 2.55, scale: 0.84 },
+  { angle: -1.0, y: 1.55, scale: 0.86 },
+  { angle: 1.45, y: 0.5, scale: 0.88 },
+  { angle: -0.85, y: 4.25, scale: 0.8 },
+  { angle: 2.25, y: -0.9, scale: 0.9 },
+  { angle: 0.35, y: 3.45, scale: 0.82 },
+  { angle: -2.35, y: 2.55, scale: 0.84 },
+  { angle: 2.95, y: 1.55, scale: 0.86 },
+  { angle: 0.5, y: 5.0, scale: 0.78 },
+  { angle: 1.85, y: 4.25, scale: 0.8 },
+  { angle: -1.85, y: -0.9, scale: 0.9 },
+  { angle: 2.6, y: 3.45, scale: 0.82 },
+  { angle: -0.35, y: 2.55, scale: 0.84 },
+  { angle: 0.7, y: 1.55, scale: 0.86 },
+  { angle: -0.55, y: 0.5, scale: 0.88 },
+  { angle: 0.15, y: -0.9, scale: 0.9 },
+  { angle: 2.35, y: 2.55, scale: 0.84 },
+  { angle: 1.95, y: 1.55, scale: 0.86 },
+  { angle: -2.65, y: 0.5, scale: 0.88 },
 ];
 
 const ORB_RADIUS = 0.36;
@@ -404,7 +435,9 @@ export class PhotoInteraction {
   async loadTexture(file) {
     const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
     const { width, height } = bitmap;
-    const maxSize = CONFIG.photos.maxTextureSize;
+    const maxSize = this.isMobile
+      ? CONFIG.photos.maxTextureSizeMobile
+      : CONFIG.photos.maxTextureSize;
     const scale = Math.min(1, maxSize / Math.max(width, height));
 
     let source = bitmap;
@@ -696,7 +729,7 @@ export class PhotoInteraction {
   async addFiles(fileList) {
     const files = Array.from(fileList || []).filter((file) => file.type.startsWith('image/'));
     if (!files.length) {
-      return { added: 0, failed: 0, message: 'æ²¡æœ‰å¯è¯»å–çš„å›¾ç‰‡æ ¼å¼' };
+      return { added: 0, failed: 0, message: '没有可读取的图片格式' };
     }
 
     const incoming = files.slice(0, this.maxPhotos);
@@ -716,7 +749,7 @@ export class PhotoInteraction {
       return {
         added: 0,
         failed,
-        message: 'è¿™äº›å›¾ç‰‡æ— æ³•è¯»å–ï¼Œè¯·æ¢æˆ JPG / PNG / WebPã€‚',
+        message: '这些图片无法读取，请换成 JPG / PNG / WebP。',
       };
     }
 
@@ -746,9 +779,9 @@ export class PhotoInteraction {
     this.emitCount();
 
     const truncated = files.length > incoming.length;
-    let message = `å·²æ”¾å…¥ ${added.length} å¼ å›žå¿†`;
-    if (failed > 0) message += `ï¼Œ${failed} å¼ æ— æ³•è¯»å–`;
-    if (truncated) message += ` Â· æœ€å¤šä¿ç•™ ${this.maxPhotos} å¼ `;
+    let message = `已放入 ${added.length} 张回忆`;
+    if (failed > 0) message += `，${failed} 张无法读取`;
+    if (truncated) message += ` · 最多保留 ${this.maxPhotos} 张`;
 
     return { added: added.length, failed, message };
   }
