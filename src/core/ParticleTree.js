@@ -8,18 +8,15 @@ const vertexShader = /* glsl */ `
   uniform float uSizeScale;
   uniform float uMotion;
   uniform float uMorph;
-  uniform float uAscii;
 
   attribute float aSize;
   attribute float aPhase;
   attribute vec3 aColor;
   attribute float aGlow;
-  attribute float aChar;
   attribute vec3 aScatter;
 
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vChar;
   varying float vPhase;
 
   vec3 rotateY(vec3 p, float angle) {
@@ -49,24 +46,17 @@ const vertexShader = /* glsl */ `
 
     vColor = aColor * (0.5 + twinkle * 0.4) * (0.84 + aGlow * 0.96) * (1.0 + morph * 0.16);
     vAlpha = (0.3 + twinkle * 0.36) * (0.68 + aGlow * 0.4) * (1.0 - morph * 0.14);
-    vChar = aChar;
     vPhase = aPhase;
 
-    float sizeBoost = 1.0 + morph * 0.24 + uAscii * 1.8;
+    float sizeBoost = 1.0 + morph * 0.24;
     gl_PointSize = min(30.0, aSize * uSizeScale * sizeBoost * uPixelRatio * (108.0 / max(2.0, -mvPosition.z)));
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
 
 const fragmentShader = /* glsl */ `
-  uniform sampler2D uGlyphs;
-  uniform float uAscii;
-  uniform float uTime;
-
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vChar;
-  varying float vPhase;
 
   void main() {
     vec2 centered = gl_PointCoord - 0.5;
@@ -75,81 +65,35 @@ const fragmentShader = /* glsl */ `
 
     float halo = 1.0 - smoothstep(0.03, 0.5, dist);
     float core = 1.0 - smoothstep(0.0, 0.18, dist);
-    float dotAlpha = halo * 0.34 + core * 0.9;
-
-    // Characters shimmer between glyphs while the ASCII mode is active.
-    float slot = mod(vChar + floor(uTime * 1.55 + vPhase * 7.0), 8.0);
-    vec2 cell = vec2(mod(slot, 4.0), floor(slot / 4.0));
-    vec2 glyphUv = vec2(
-      (cell.x + gl_PointCoord.x) / 4.0,
-      (cell.y + (1.0 - gl_PointCoord.y)) / 2.0
-    );
-    float glyphAlpha = texture2D(uGlyphs, glyphUv).a;
-    float asciiSparse = step(0.66, fract(vPhase * 37.17 + 0.21));
-    if (uAscii > 0.5 && asciiSparse < 0.5) discard;
-    float alpha = mix(dotAlpha, glyphAlpha, uAscii);
+    float alpha = halo * 0.34 + core * 0.9;
     if (alpha < 0.008) discard;
 
-    vec3 asciiColor = vColor * 0.82 + vec3(0.018, 0.006, 0.012);
-    vec3 color = mix(vColor, asciiColor, uAscii);
-    gl_FragColor = vec4(color, alpha * vAlpha * mix(1.0, 0.72, uAscii));
+    gl_FragColor = vec4(vColor, alpha * vAlpha);
   }
 `;
 
-const GLYPH_CHARS = ['0', '1', '+', '*', '·', '✦', '/', '\\'];
-
-function makeGlyphAtlas() {
-  const cell = 64;
-  const columns = 4;
-  const rows = 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = cell * columns;
-  canvas.height = cell * rows;
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '600 46px "Courier New", "SFMono-Regular", monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  GLYPH_CHARS.forEach((character, index) => {
-    const column = index % columns;
-    const row = Math.floor(index / columns);
-    ctx.fillText(
-      character,
-      column * cell + cell / 2,
-      row * cell + cell / 2 + 1,
-    );
-  });
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.flipY = false;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.generateMipmaps = false;
-  texture.needsUpdate = true;
-  return texture;
-}
-
 /*
- * The reference look is rose quartz rather than warm gold: a dense blush/ivory
- * cone, with one much brighter magenta ribbon spiralling around it. Keeping the
- * accents in the same pink family lets Bloom create the soft, cotton-candy halo.
+ * The tree keeps its rose-quartz body, but the spiral becomes a champagne-gold
+ * garland and every fifth bead is a warm bulb. That is what makes the golden
+ * photo baubles read as part of the tree instead of floating next to it.
  */
 const TREE_PALETTE = [
-  { color: new THREE.Color('#ffa4c1'), weight: 0.3 },
-  { color: new THREE.Color('#ffc6d7'), weight: 0.27 },
-  { color: new THREE.Color('#ffe8ef'), weight: 0.24 },
+  { color: new THREE.Color('#ffa4c1'), weight: 0.27 },
+  { color: new THREE.Color('#ffc6d7'), weight: 0.25 },
+  { color: new THREE.Color('#ffe8ef'), weight: 0.22 },
   { color: new THREE.Color('#ff7ba5'), weight: 0.07 },
   { color: new THREE.Color('#fff8fb'), weight: 0.12 },
+  { color: new THREE.Color('#ffd9a0'), weight: 0.07 },
 ];
 
 const RIBBON_PALETTE = [
-  { color: new THREE.Color('#ff5f95'), weight: 0.35 },
-  { color: new THREE.Color('#ff7fac'), weight: 0.3 },
-  { color: new THREE.Color('#ffb1ca'), weight: 0.22 },
-  { color: new THREE.Color('#fff0f6'), weight: 0.13 },
+  { color: new THREE.Color('#e8a04a'), weight: 0.3 },
+  { color: new THREE.Color('#f5cf8c'), weight: 0.3 },
+  { color: new THREE.Color('#fff0c8'), weight: 0.22 },
+  { color: new THREE.Color('#d97c34'), weight: 0.18 },
 ];
+
+const BULB_COLOR = new THREE.Color('#fff4d6');
 
 const CUMULATIVE_TREE = TREE_PALETTE.reduce((acc, entry) => {
   acc.push((acc.at(-1) || 0) + entry.weight);
@@ -173,7 +117,7 @@ function pickColor(palette, cumulative) {
  * `position` keeps the tree address and `aScatter` keeps the cloud address.
  * GSAP only animates the single `uMorph` uniform; the vertex shader performs
  * all interpolations on the GPU. The geometry deliberately mixes three point
- * families: a dense body, one thick ribbon, and a small inner fill.
+ * families: a dense body, one thick garland, and a small inner fill.
  */
 export class ParticleTree {
   constructor({ isMobile = false, count } = {}) {
@@ -181,7 +125,6 @@ export class ParticleTree {
     this.isMobile = isMobile;
     this.particleCount = count ?? (isMobile ? 15000 : 30000);
     this.mode = 'tree';
-    this.glyphTexture = makeGlyphAtlas();
     this._build();
   }
 
@@ -194,7 +137,6 @@ export class ParticleTree {
     const sizes = new Float32Array(particleCount);
     const phases = new Float32Array(particleCount);
     const glows = new Float32Array(particleCount);
-    const chars = new Float32Array(particleCount);
 
     const ribbonPoints = Math.floor(particleCount * 0.19);
     const bodyPoints = Math.floor(particleCount * 0.6);
@@ -233,7 +175,6 @@ export class ParticleTree {
       sizes[index] = size ?? 0.24 + Math.random() * 0.44;
       phases[index] = Math.random();
       glows[index] = glow;
-      chars[index] = Math.floor(Math.random() * GLYPH_CHARS.length);
     };
 
     // Dense cone body. Most points sit near the silhouette, with a softer
@@ -257,8 +198,8 @@ export class ParticleTree {
       });
     }
 
-    // One continuous, deliberately thick magenta ribbon. The extra radial and
-    // angular jitter makes it a ribbon of light instead of a hairline helix.
+    // One continuous, deliberately thick garland. Every fifth bead is a warm
+    // bulb, which gives the tree the lit-string look of the reference photo.
     for (let i = 0; i < ribbonPoints; i += 1) {
       const index = bodyPoints + i;
       const t = Math.pow(Math.random(), 0.98);
@@ -269,12 +210,17 @@ export class ParticleTree {
         settings.baseRadius * (1 - t) +
         0.015 +
         (Math.random() - 0.5) * 0.5;
-      const sparkle = Math.random() < 0.035;
+      const bulb = Math.random() < 0.05;
+      const sparkle = !bulb && Math.random() < 0.03;
 
       writeParticle(index, t, angle, Math.max(0.03, radius), {
-        color: pickColor(RIBBON_PALETTE, CUMULATIVE_RIBBON),
-        size: sparkle ? 1.3 + Math.random() * 1.2 : 0.62 + Math.random() * 0.8,
-        glow: sparkle ? 1 : 0.68 + Math.random() * 0.28,
+        color: bulb ? BULB_COLOR : pickColor(RIBBON_PALETTE, CUMULATIVE_RIBBON),
+        size: bulb
+          ? 1.05 + Math.random() * 0.7
+          : sparkle
+            ? 0.95 + Math.random() * 0.6
+            : 0.42 + Math.random() * 0.5,
+        glow: bulb ? 0.9 : sparkle ? 0.85 : 0.48 + Math.random() * 0.22,
         yJitter: 0.18,
         ripple: 0.55,
       });
@@ -303,7 +249,6 @@ export class ParticleTree {
     geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
     geometry.setAttribute('aGlow', new THREE.BufferAttribute(glows, 1));
-    geometry.setAttribute('aChar', new THREE.BufferAttribute(chars, 1));
 
     this.material = new THREE.ShaderMaterial({
       vertexShader,
@@ -311,11 +256,9 @@ export class ParticleTree {
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-        uSizeScale: { value: 1.18 },
+        uSizeScale: { value: 1.04 },
         uMotion: { value: 1 },
         uMorph: { value: 0 },
-        uAscii: { value: 0 },
-        uGlyphs: { value: this.glyphTexture },
       },
       transparent: true,
       depthWrite: false,
@@ -370,20 +313,9 @@ export class ParticleTree {
     this.material.uniforms.uMotion.value = value;
   }
 
-  setAsciiMode(enabled) {
-    const target = enabled ? 1 : 0;
-    gsap.to(this.material.uniforms.uAscii, {
-      value: target,
-      duration: 0.72,
-      ease: 'power3.inOut',
-      overwrite: true,
-    });
-  }
-
   dispose() {
     this._morphTween?.kill();
     this.geometry.dispose();
     this.material.dispose();
-    this.glyphTexture.dispose();
   }
 }

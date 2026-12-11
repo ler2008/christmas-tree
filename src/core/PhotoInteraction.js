@@ -88,7 +88,8 @@ const MOBILE_SLOTS = [
   { angle: -2.2, y: 2.8, scale: 0.76 },
 ];
 
-const ORB_RADIUS = 0.42;
+const ORB_RADIUS = 0.36;
+const HANG_LENGTH = 0.72;
 
 const damp = (current, target, lambda, dt) =>
   THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
@@ -236,6 +237,22 @@ function createDemoTexture(index) {
   base.addColorStop(0.55, palette[1]);
   base.addColorStop(1, palette[0]);
   ctx.fillStyle = base;
+  ctx.fillRect(0, 0, width, height);
+
+  // A soft centre lift keeps the sample faces readable once they shrink down
+  // into a bauble.
+  const lift = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.4,
+    0,
+    width * 0.5,
+    height * 0.4,
+    width * 0.62,
+  );
+  lift.addColorStop(0, 'rgba(255, 246, 232, 0.38)');
+  lift.addColorStop(0.45, 'rgba(255, 216, 194, 0.14)');
+  lift.addColorStop(1, 'rgba(255, 216, 194, 0)');
+  ctx.fillStyle = lift;
   ctx.fillRect(0, 0, width, height);
 
   ctx.globalCompositeOperation = 'lighter';
@@ -443,13 +460,20 @@ export class PhotoInteraction {
     card.scale.setScalar(0.001);
     group.add(card);
 
-    // A photo bauble: a faceted golden sphere, a circular photo window, a
-    // miniature cap and a thread of light running up toward a branch.
+    // A photo bauble: a golden ornament with a circular photo window, a gold
+    // bezel, a cap and a light cord up to the branch. The whole assembly hangs
+    // from a pivot at the top of the cord so it can sway like a real bauble.
     const orb = new THREE.Group();
+    const swing = new THREE.Group();
+    swing.position.y = HANG_LENGTH;
+    orb.position.y = -HANG_LENGTH;
+    swing.add(orb);
+    group.add(swing);
+
     const goldMaterial = new THREE.MeshStandardMaterial({
       color: 0xffc96b,
-      metalness: 0.58,
-      roughness: 0.22,
+      metalness: 0.62,
+      roughness: 0.2,
       emissive: 0x3b1d00,
       emissiveIntensity: 0.7,
     });
@@ -459,49 +483,76 @@ export class PhotoInteraction {
 
     const discMaterial = new THREE.MeshBasicMaterial({
       map: texture,
+      color: new THREE.Color(1.45, 1.3, 1.22),
       side: THREE.FrontSide,
       transparent: true,
       depthWrite: false,
       toneMapped: false,
     });
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(ORB_RADIUS * 0.7, 40), discMaterial);
-    disc.position.z = ORB_RADIUS * 1.03;
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(ORB_RADIUS * 0.56, 40), discMaterial);
+    disc.position.z = ORB_RADIUS * 1.02;
     disc.renderOrder = 11;
     disc.userData.photoId = id;
 
-    const rimMaterial = new THREE.MeshBasicMaterial({
+    const bezelMaterial = new THREE.MeshStandardMaterial({
       color: 0xffd58a,
+      metalness: 0.7,
+      roughness: 0.24,
+      emissive: 0x4a2a00,
+      emissiveIntensity: 0.55,
+    });
+    const bezel = new THREE.Mesh(
+      new THREE.TorusGeometry(ORB_RADIUS * 0.58, ORB_RADIUS * 0.048, 10, 48),
+      bezelMaterial,
+    );
+    bezel.position.z = ORB_RADIUS * 1.02;
+    bezel.renderOrder = 12;
+
+    const rimMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffe0a8,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.6,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       toneMapped: false,
     });
     const rim = new THREE.Mesh(
-      new THREE.RingGeometry(ORB_RADIUS * 0.7, ORB_RADIUS * 0.82, 44),
+      new THREE.RingGeometry(ORB_RADIUS * 0.6, ORB_RADIUS * 0.66, 44),
       rimMaterial,
     );
-    rim.position.z = ORB_RADIUS * 1.04;
-    rim.renderOrder = 12;
+    rim.position.z = ORB_RADIUS * 1.03;
+    rim.renderOrder = 13;
 
-    const capMaterial = new THREE.MeshBasicMaterial({ color: 0xffe0a0, toneMapped: false });
+    const capMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffe0a0,
+      metalness: 0.75,
+      roughness: 0.28,
+      emissive: 0x3a2200,
+      emissiveIntensity: 0.5,
+    });
     const cap = new THREE.Mesh(
-      new THREE.TorusGeometry(ORB_RADIUS * 0.24, ORB_RADIUS * 0.045, 8, 20),
+      new THREE.CylinderGeometry(ORB_RADIUS * 0.2, ORB_RADIUS * 0.26, ORB_RADIUS * 0.18, 16),
       capMaterial,
     );
-    cap.rotation.x = Math.PI / 2;
-    cap.position.y = ORB_RADIUS * 0.92;
+    cap.position.y = ORB_RADIUS * 0.98;
     cap.renderOrder = 12;
 
+    const hook = new THREE.Mesh(
+      new THREE.TorusGeometry(ORB_RADIUS * 0.13, ORB_RADIUS * 0.032, 8, 18),
+      capMaterial,
+    );
+    hook.position.y = ORB_RADIUS * 1.1;
+    hook.renderOrder = 12;
+
     const stringGeometry = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, ORB_RADIUS * 0.9, 0),
-      new THREE.Vector3(0, 1.18, 0),
+      new THREE.Vector3(0, ORB_RADIUS * 1.1, 0),
+      new THREE.Vector3(0, HANG_LENGTH, 0),
     ]);
     const stringMaterial = new THREE.LineBasicMaterial({
       color: 0xffd58a,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.5,
       toneMapped: false,
     });
     const string = new THREE.Line(stringGeometry, stringMaterial);
@@ -510,18 +561,34 @@ export class PhotoInteraction {
       map: this.orbGlowTexture,
       color: 0xffc86a,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.46,
       depthWrite: false,
       depthTest: true,
       blending: THREE.AdditiveBlending,
       toneMapped: false,
     });
     const glow = new THREE.Sprite(glowMaterial);
-    glow.scale.set(1.55, 1.55, 1);
-    glow.position.z = -0.08;
+    glow.scale.set(1.35, 1.35, 1);
+    glow.position.z = -0.06;
     glow.renderOrder = 8;
 
-    orb.add(glow, sphere, string, cap, disc, rim);
+    // A tiny specular spark on the upper-left of the glass keeps the photo
+    // window from reading as a flat sticker.
+    const specMaterial = new THREE.SpriteMaterial({
+      map: this.orbGlowTexture,
+      color: 0xfff4dd,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const spec = new THREE.Sprite(specMaterial);
+    spec.scale.set(0.26, 0.26, 1);
+    spec.position.set(-ORB_RADIUS * 0.32, ORB_RADIUS * 0.36, ORB_RADIUS * 1.02);
+    spec.renderOrder = 14;
+
+    orb.add(glow, sphere, string, cap, hook, disc, bezel, rim, spec);
     group.add(orb);
     group.renderOrder = 9;
     this.root.add(group);
@@ -538,12 +605,24 @@ export class PhotoInteraction {
       photoMaterial,
       texture,
       orb,
+      swing,
       sphere,
       disc,
+      bezel,
       rim,
       string,
+      spec,
       orbScale: 1,
-      orbMaterials: [goldMaterial, discMaterial, rimMaterial, capMaterial, stringMaterial, glowMaterial],
+      orbMaterials: [
+        goldMaterial,
+        discMaterial,
+        bezelMaterial,
+        rimMaterial,
+        capMaterial,
+        stringMaterial,
+        glowMaterial,
+        specMaterial,
+      ],
       open: 0,
       hitCard: false,
       presenting: false,
@@ -617,7 +696,7 @@ export class PhotoInteraction {
   async addFiles(fileList) {
     const files = Array.from(fileList || []).filter((file) => file.type.startsWith('image/'));
     if (!files.length) {
-      return { added: 0, failed: 0, message: '没有可读取的图片格式' };
+      return { added: 0, failed: 0, message: 'æ²¡æœ‰å¯è¯»å–çš„å›¾ç‰‡æ ¼å¼' };
     }
 
     const incoming = files.slice(0, this.maxPhotos);
@@ -637,7 +716,7 @@ export class PhotoInteraction {
       return {
         added: 0,
         failed,
-        message: '这些图片无法读取，请换成 JPG / PNG / WebP。',
+        message: 'è¿™äº›å›¾ç‰‡æ— æ³•è¯»å–ï¼Œè¯·æ¢æˆ JPG / PNG / WebPã€‚',
       };
     }
 
@@ -667,9 +746,9 @@ export class PhotoInteraction {
     this.emitCount();
 
     const truncated = files.length > incoming.length;
-    let message = `已放入 ${added.length} 张回忆`;
-    if (failed > 0) message += `，${failed} 张无法读取`;
-    if (truncated) message += ` · 最多保留 ${this.maxPhotos} 张`;
+    let message = `å·²æ”¾å…¥ ${added.length} å¼ å›žå¿†`;
+    if (failed > 0) message += `ï¼Œ${failed} å¼ æ— æ³•è¯»å–`;
+    if (truncated) message += ` Â· æœ€å¤šä¿ç•™ ${this.maxPhotos} å¼ `;
 
     return { added: added.length, failed, message };
   }
@@ -689,12 +768,14 @@ export class PhotoInteraction {
       0.05,
       0.94,
     );
-    const radius = settings.baseRadius * (1 - t) * spread + 0.5;
+    const radius = settings.baseRadius * (1 - t) * spread + 0.16;
     const angle = slot.angle + rotation;
 
     return {
       x: this.centerX + Math.sin(angle) * radius,
-      y: slot.y * treeScale,
+      // The slot marks where the bauble should sit; the cord pivot is one hang
+      // length above it so the ball hangs from a branch instead of floating.
+      y: slot.y * treeScale + HANG_LENGTH,
       z: Math.cos(angle) * radius,
       scale: slot.scale,
       tilt: 0,
@@ -1241,6 +1322,11 @@ export class PhotoInteraction {
             Math.sin(time * 0.27 + photo.phase * 1.7) * 0.035;
 
       photo.group.position.set(photo.anchor.x, photo.anchor.y + bob, photo.anchor.z);
+
+      // Hanging baubles sway from the pivot at the top of the cord.
+      const sway = 1 - Math.min(1, open);
+      photo.swing.rotation.z = Math.sin(time * 0.85 + photo.phase) * 0.06 * sway;
+      photo.swing.rotation.x = Math.cos(time * 0.64 + photo.phase * 1.3) * 0.032 * sway;
 
       // Eased billboard: compute the yaw target on a probe, then slerp toward it
       // so a released frame settles naturally instead of snapping.

@@ -309,7 +309,7 @@ export function createStar() {
   const glowTexture = makeGlowTexture();
 
   const starMaterial = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.75, 1.12, 0.48),
+    color: new THREE.Color(1.42, 1.0, 0.46),
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -360,7 +360,7 @@ export function createStar() {
   core.renderOrder = 5;
   group.add(core);
 
-  const light = new THREE.PointLight(0xffc48c, 34, 20, 2);
+  const light = new THREE.PointLight(0xffc48c, 22, 20, 2);
   light.position.set(0, 0, 0.3);
   group.add(light);
 

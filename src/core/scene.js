@@ -3,8 +3,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CONFIG } from '../config.js';
 import { ParticleTree } from './ParticleTree.js';
+import { createOrnaments } from './decorations.js';
 import {
   createBackdrop,
   createGroundGlow,
@@ -53,6 +55,14 @@ export class ChristmasScene {
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
+
+    // Metals (the golden baubles and the small ornaments) need an environment
+    // to reflect; otherwise they render almost black.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.scene.environment = this.environment;
+    this.scene.environmentIntensity = 0.5;
 
     this.raycaster = new THREE.Raycaster();
     this.ndc = new THREE.Vector2();
@@ -111,6 +121,9 @@ export class ChristmasScene {
       count: this.isMobile ? 15000 : 30000,
     });
     this.scene.add(this.tree.group);
+
+    this.ornaments = createOrnaments({ count: this.isMobile ? 36 : 64 });
+    this.scene.add(this.ornaments.group);
 
     this.star = createStar();
     this.scene.add(this.star.group);
@@ -225,6 +238,7 @@ export class ChristmasScene {
     this.tree.group.position.x = this.centerX;
     const treeSpread = width <= 760 ? 1.15 : width <= 1024 ? 1.22 : 1.3;
     this.tree.group.scale.set(this.treeScale * treeSpread, this.treeScale, this.treeScale * treeSpread);
+    this.ornaments.layout(this.centerX, this.treeScale, treeSpread);
 
     const treeTip = (CONFIG.tree.baseY + CONFIG.tree.height) * this.treeScale;
     this.star.group.position.set(this.centerX, treeTip + 0.34, 0.02);
@@ -324,6 +338,7 @@ export class ChristmasScene {
 
     const ambientTime = this.reducedMotion ? time * 0.18 : time;
     this.tree.update(ambientTime, dt, rotationSpeed);
+    this.ornaments.update(this.tree.group.rotation.y, ambientTime);
     this.star.update(ambientTime, this.reducedMotion);
     this.snow.update(ambientTime);
     this.starfield.update(time);
@@ -364,6 +379,7 @@ export class ChristmasScene {
     document.removeEventListener('visibilitychange', this._onVisibility);
 
     this.tree.dispose();
+    this.ornaments.dispose();
     this.star.dispose();
     this.snow.dispose();
     this.starfield.dispose();
@@ -372,6 +388,7 @@ export class ChristmasScene {
     this.ground.dispose();
     this.composer.dispose();
     this.renderer.dispose();
+    this.environment?.dispose();
     this.gallery?.dispose();
   }
 }

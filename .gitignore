@@ -31,3 +31,7 @@ scripts/__pycache__/
 .taste-skill/
 shots/
 *-render/
+
+# Local motion reference supplied by the user
+/动效.mp4
+

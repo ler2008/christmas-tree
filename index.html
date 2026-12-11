@@ -86,14 +86,6 @@
           <span>分享</span>
         </button>
 
-        <button class="tool" id="asciiBtn" type="button" aria-label="切换 ASCII 字符圣诞树" aria-pressed="false" title="ASCII 字符模式">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m8 6-4.5 6L8 18M16 6l4.5 6L16 18" />
-            <path d="M13.5 4.5 10.5 19.5" />
-          </svg>
-          <span>ASCII</span>
-        </button>
-
         <button class="tool" id="gestureBtn" type="button" aria-label="开启摄像头手势控制" aria-pressed="false" title="首次使用需要在浏览器弹窗中允许摄像头">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M8.2 11.3V6.6a1.55 1.55 0 0 1 3.1 0v3.9" />
@@ -205,6 +197,37 @@
         <span>✋ 打散</span><span>✊ 合拢</span><span>🤏 看照片</span><span>↔ 移动旋转</span>
       </div>
     </aside>
+
+    <div class="perm-help" id="permHelp" hidden>
+      <div class="perm-card" role="dialog" aria-modal="true" aria-labelledby="permTitle">
+        <button class="perm-close" id="permClose" type="button" aria-label="关闭权限说明">×</button>
+        <p class="perm-kicker">CAMERA</p>
+        <h2 id="permTitle">需要打开摄像头权限</h2>
+        <p class="perm-lede">浏览器刚才拦住了摄像头。按下面的方法允许后刷新页面，再点一次「手势」。</p>
+        <ul class="perm-list">
+          <li>
+            <b>iPhone / iPad · Safari</b>
+            <span>地址栏左侧「ᴀA」→ 网站设置 → 摄像头 → 允许；或 设置 → Safari 浏览器 → 摄像头 → 允许。</span>
+          </li>
+          <li>
+            <b>Android · Chrome / Edge</b>
+            <span>地址栏左侧锁形图标 → 权限 → 摄像头 → 允许，然后刷新页面。</span>
+          </li>
+          <li>
+            <b>微信 / QQ 内置浏览器</b>
+            <span>右上角「…」→ 在浏览器打开，再按上面的方法允许。</span>
+          </li>
+          <li>
+            <b>电脑浏览器</b>
+            <span>地址栏左侧图标 → 摄像头 → 允许，然后刷新页面。</span>
+          </li>
+        </ul>
+        <div class="perm-actions">
+          <button class="perm-retry" id="permRetry" type="button">再试一次</button>
+          <button class="perm-ok" id="permOk" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
 
     <div class="focus-ui" id="focusUi" hidden>
       <div class="focus-index"><span id="focusNumber">01</span><span id="focusMeta">/ 04 · 凝望中</span></div>
