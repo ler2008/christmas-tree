@@ -43,11 +43,11 @@ const vertexShader = /* glsl */ `
     vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
     float twinkle = 0.62 + 0.38 * sin(uTime * (1.05 + aGlow * 1.9) + aPhase * 6.28318);
 
-    vColor = aColor * (0.5 + twinkle * 0.4) * (0.82 + aGlow * 0.9) * (1.0 + morph * 0.16);
-    vAlpha = (0.18 + twinkle * 0.3) * (0.6 + aGlow * 0.4) * (1.0 - morph * 0.14);
+    vColor = aColor * (0.5 + twinkle * 0.4) * (0.84 + aGlow * 0.96) * (1.0 + morph * 0.16);
+    vAlpha = (0.3 + twinkle * 0.36) * (0.68 + aGlow * 0.4) * (1.0 - morph * 0.14);
 
     float sizeBoost = 1.0 + morph * 0.24;
-    gl_PointSize = min(18.0, aSize * uSizeScale * sizeBoost * uPixelRatio * (108.0 / max(2.0, -mvPosition.z)));
+    gl_PointSize = min(22.0, aSize * uSizeScale * sizeBoost * uPixelRatio * (108.0 / max(2.0, -mvPosition.z)));
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -69,23 +69,40 @@ const fragmentShader = /* glsl */ `
   }
 `;
 
-const PALETTE = [
-  { color: new THREE.Color('#ff8fb4'), weight: 0.56 },
-  { color: new THREE.Color('#ffb4c8'), weight: 0.18 },
-  { color: new THREE.Color('#ffd6a1'), weight: 0.13 },
-  { color: new THREE.Color('#fff1e4'), weight: 0.09 },
-  { color: new THREE.Color('#ff5f8a'), weight: 0.04 },
+/*
+ * The reference look is rose quartz rather than warm gold: a dense blush/ivory
+ * cone, with one much brighter magenta ribbon spiralling around it. Keeping the
+ * accents in the same pink family lets Bloom create the soft, cotton-candy halo.
+ */
+const TREE_PALETTE = [
+  { color: new THREE.Color('#ffa4c1'), weight: 0.3 },
+  { color: new THREE.Color('#ffc6d7'), weight: 0.27 },
+  { color: new THREE.Color('#ffe8ef'), weight: 0.24 },
+  { color: new THREE.Color('#ff7ba5'), weight: 0.07 },
+  { color: new THREE.Color('#fff8fb'), weight: 0.12 },
 ];
 
-const CUMULATIVE_WEIGHTS = PALETTE.reduce((acc, entry) => {
+const RIBBON_PALETTE = [
+  { color: new THREE.Color('#ff5f95'), weight: 0.35 },
+  { color: new THREE.Color('#ff7fac'), weight: 0.3 },
+  { color: new THREE.Color('#ffb1ca'), weight: 0.22 },
+  { color: new THREE.Color('#fff0f6'), weight: 0.13 },
+];
+
+const CUMULATIVE_TREE = TREE_PALETTE.reduce((acc, entry) => {
   acc.push((acc.at(-1) || 0) + entry.weight);
   return acc;
 }, []);
 
-function pickColor() {
+const CUMULATIVE_RIBBON = RIBBON_PALETTE.reduce((acc, entry) => {
+  acc.push((acc.at(-1) || 0) + entry.weight);
+  return acc;
+}, []);
+
+function pickColor(palette, cumulative) {
   const roll = Math.random();
-  const index = CUMULATIVE_WEIGHTS.findIndex((weight) => roll <= weight);
-  return PALETTE[index === -1 ? 0 : index].color;
+  const index = cumulative.findIndex((weight) => roll <= weight);
+  return palette[index === -1 ? 0 : index].color;
 }
 
 /**
@@ -93,14 +110,14 @@ function pickColor() {
  *
  * `position` keeps the tree address and `aScatter` keeps the cloud address.
  * GSAP only animates the single `uMorph` uniform; the vertex shader performs
- * all 14k interpolations on the GPU. That keeps toggling smooth without a CPU
- * loop over the BufferGeometry.
+ * all interpolations on the GPU. The geometry deliberately mixes three point
+ * families: a dense body, one thick ribbon, and a small inner fill.
  */
 export class ParticleTree {
   constructor({ isMobile = false, count } = {}) {
     this.settings = CONFIG.tree;
     this.isMobile = isMobile;
-    this.particleCount = count ?? (isMobile ? 8200 : 14200);
+    this.particleCount = count ?? (isMobile ? 15000 : 30000);
     this.mode = 'tree';
     this._build();
   }
@@ -115,16 +132,21 @@ export class ParticleTree {
     const phases = new Float32Array(particleCount);
     const glows = new Float32Array(particleCount);
 
-    const armPoints = Math.floor(particleCount * 0.76);
-    const fillPoints = particleCount - armPoints;
-    const perArm = Math.ceil(armPoints / settings.arms);
+    const ribbonPoints = Math.floor(particleCount * 0.19);
+    const bodyPoints = Math.floor(particleCount * 0.6);
+    const fillPoints = particleCount - ribbonPoints - bodyPoints;
     const tau = Math.PI * 2;
 
-    const writeParticle = (index, t, angle, radius, isFairy) => {
+    const writeParticle = (
+      index,
+      t,
+      angle,
+      radius,
+      { color, size, glow = 0, yJitter = 0.08, ripple = 1 } = {},
+    ) => {
       const i3 = index * 3;
-      const ripple = Math.sin(angle * 2.6 + t * 15.0) * 0.045;
-      const yJitter = (Math.random() - 0.5) * 0.075;
-      const treeY = settings.baseY + t * settings.height + ripple + yJitter;
+      const rippleOffset = Math.sin(angle * 2.6 + t * 15.0) * 0.04 * ripple;
+      const treeY = settings.baseY + t * settings.height + rippleOffset + (Math.random() - 0.5) * yJitter;
 
       positions[i3] = Math.cos(angle) * radius;
       positions[i3 + 1] = treeY;
@@ -139,74 +161,74 @@ export class ParticleTree {
       scatter[i3 + 1] = scatterY;
       scatter[i3 + 2] = Math.sin(scatterAngle) * scatterRadius * 0.82;
 
-      const color = pickColor();
-      colors[i3] = color.r;
-      colors[i3 + 1] = color.g;
-      colors[i3 + 2] = color.b;
+      const ink = color || pickColor(TREE_PALETTE, CUMULATIVE_TREE);
+      colors[i3] = ink.r;
+      colors[i3 + 1] = ink.g;
+      colors[i3 + 2] = ink.b;
 
-      const goldChance = Math.random() < 0.16;
-      const whiteChance = !goldChance && Math.random() < 0.1;
-      let accent = 0;
-
-      if (isFairy) {
-        const roll = Math.random();
-        const fairyColor =
-          roll < 0.55
-            ? new THREE.Color('#ffd6a1')
-            : roll < 0.8
-              ? new THREE.Color('#fff6eb')
-              : new THREE.Color('#ff9fba');
-        colors[i3] = fairyColor.r;
-        colors[i3 + 1] = fairyColor.g;
-        colors[i3 + 2] = fairyColor.b;
-        accent = 1;
-      } else if (goldChance) {
-        const gold = new THREE.Color('#ffd6a1');
-        colors[i3] = gold.r;
-        colors[i3 + 1] = gold.g;
-        colors[i3 + 2] = gold.b;
-        accent = 0.55;
-      } else if (whiteChance) {
-        const white = new THREE.Color('#fff6eb');
-        colors[i3] = white.r;
-        colors[i3 + 1] = white.g;
-        colors[i3 + 2] = white.b;
-        accent = 0.38;
-      }
-
-      sizes[index] = isFairy
-        ? 1.35 + Math.random() * 1.45
-        : (0.24 + Math.random() * 0.44) * (1 + accent);
+      sizes[index] = size ?? 0.24 + Math.random() * 0.44;
       phases[index] = Math.random();
-      glows[index] = isFairy ? 1 : Math.max(accent, Math.random() < 0.04 ? 0.4 + Math.random() * 0.3 : 0);
+      glows[index] = glow;
     };
 
-    for (let i = 0; i < armPoints; i += 1) {
-      const arm = i % settings.arms;
-      const step = Math.floor(i / settings.arms);
-      const t = Math.pow((step + Math.random() * 0.92) / perArm, 0.96);
-      const angle =
-        t * settings.turns * tau +
-        (arm / settings.arms) * tau +
-        (Math.random() - 0.5) * 0.08;
-      const radius =
-        settings.baseRadius * (1 - t) +
-        0.055 +
-        (Math.random() - 0.5) * 0.14;
+    // Dense cone body. Most points sit near the silhouette, with a softer
+    // interior so the tree reads as volume rather than a hollow shell.
+    for (let i = 0; i < bodyPoints; i += 1) {
+      let t = Math.pow(Math.random(), 1.08);
+      if (Math.random() < 0.07) t *= 0.18; // flared skirt at the base
+      const angle = Math.random() * tau;
+      const onSurface = Math.random() < 0.62;
+      const radial = onSurface
+        ? 1 - Math.pow(Math.random(), 2.4) * 0.11
+        : 0.16 + Math.random() * 0.74;
+      const radius = settings.baseRadius * (1 - t) * radial + (Math.random() - 0.5) * 0.055;
+      const sparkle = Math.random() < 0.015;
 
-      writeParticle(i, t, angle, Math.max(0.035, radius), i % 37 === 0);
+      writeParticle(i, t, angle, Math.max(0.03, radius), {
+        color: pickColor(TREE_PALETTE, CUMULATIVE_TREE),
+        size: sparkle ? 1.4 + Math.random() * 1.2 : 0.38 + Math.random() * 0.72,
+        glow: sparkle ? 1 : 0.1 + Math.random() * 0.34,
+        yJitter: 0.1,
+      });
     }
 
-    for (let i = 0; i < fillPoints; i += 1) {
-      const index = armPoints + i;
-      const t = Math.pow(Math.random(), 0.8);
-      const angle = Math.random() * tau;
+    // One continuous, deliberately thick magenta ribbon. The extra radial and
+    // angular jitter makes it a ribbon of light instead of a hairline helix.
+    for (let i = 0; i < ribbonPoints; i += 1) {
+      const index = bodyPoints + i;
+      const t = Math.pow(Math.random(), 0.98);
+      const angle =
+        t * settings.turns * 0.9 * tau +
+        (Math.random() - 0.5) * 0.38;
       const radius =
-        settings.baseRadius *
-        (1 - t) *
-        (0.28 + Math.sqrt(Math.random()) * 0.66);
+        settings.baseRadius * (1 - t) +
+        0.015 +
+        (Math.random() - 0.5) * 0.5;
+      const sparkle = Math.random() < 0.035;
 
-      writeParticle(index, t, angle, radius, Math.random() < 0.018);
+      writeParticle(index, t, angle, Math.max(0.03, radius), {
+        color: pickColor(RIBBON_PALETTE, CUMULATIVE_RIBBON),
+        size: sparkle ? 1.3 + Math.random() * 1.2 : 0.62 + Math.random() * 0.8,
+        glow: sparkle ? 1 : 0.68 + Math.random() * 0.28,
+        yJitter: 0.18,
+        ripple: 0.55,
+      });
+    }
+
+    // A quiet inner fill keeps the center from looking see-through.
+    for (let i = 0; i < fillPoints; i += 1) {
+      const index = bodyPoints + ribbonPoints + i;
+      const t = Math.pow(Math.random(), 1.12);
+      const angle = Math.random() * tau;
+      const radius = settings.baseRadius * (1 - t) * (0.08 + Math.sqrt(Math.random()) * 0.78);
+
+      writeParticle(index, t, angle, Math.max(0.02, radius), {
+        color: pickColor(TREE_PALETTE, CUMULATIVE_TREE),
+        size: 0.22 + Math.random() * 0.5,
+        glow: 0.04 + Math.random() * 0.14,
+        yJitter: 0.12,
+        ripple: 0.7,
+      });
     }
 
     const geometry = new THREE.BufferGeometry();
@@ -223,7 +245,7 @@ export class ParticleTree {
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-        uSizeScale: { value: 1 },
+        uSizeScale: { value: 1.18 },
         uMotion: { value: 1 },
         uMorph: { value: 0 },
       },

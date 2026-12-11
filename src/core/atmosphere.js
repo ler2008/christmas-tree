@@ -30,15 +30,15 @@ export function createBackdrop() {
 
       void main() {
         float h = vDirection.y * 0.5 + 0.5;
-        vec3 bottom = vec3(0.006, 0.004, 0.01);
-        vec3 horizon = vec3(0.045, 0.012, 0.022);
-        vec3 top = vec3(0.002, 0.002, 0.007);
+        vec3 bottom = vec3(0.003, 0.002, 0.006);
+        vec3 horizon = vec3(0.018, 0.005, 0.012);
+        vec3 top = vec3(0.001, 0.001, 0.004);
 
         vec3 color = mix(bottom, horizon, smoothstep(0.02, 0.42, h));
         color = mix(color, top, smoothstep(0.42, 1.0, h));
 
         float warmGlow = pow(max(0.0, dot(vDirection, normalize(vec3(0.08, 0.05, 1.0)))), 5.0);
-        color += vec3(0.055, 0.012, 0.018) * warmGlow;
+        color += vec3(0.026, 0.008, 0.016) * warmGlow;
         color += vec3(0.018, 0.005, 0.005) * exp(-pow((h - 0.42) * 7.0, 2.0));
 
         float dither = (hash(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -108,7 +108,7 @@ export function createStarfield({ count = 1300 } = {}) {
   const tones = [
     new THREE.Color('#fff5e6'),
     new THREE.Color('#ffc4d2'),
-    new THREE.Color('#ffd7a1'),
+    new THREE.Color('#ffd0e0'),
     new THREE.Color('#e8e1ff'),
   ];
 
@@ -221,7 +221,7 @@ export function createHaze() {
     map: glowTexture,
     color: 0xffa7b6,
     transparent: true,
-    opacity: 0.13,
+    opacity: 0.09,
     depthWrite: false,
     depthTest: true,
     blending: THREE.AdditiveBlending,
@@ -237,8 +237,8 @@ export function createHaze() {
   const beamMaterial = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uColorA: { value: new THREE.Color('#ff9caf') },
-      uColorB: { value: new THREE.Color('#ffd49b') },
+      uColorA: { value: new THREE.Color('#ff85ad') },
+      uColorB: { value: new THREE.Color('#ffc4d8') },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -274,7 +274,7 @@ export function createHaze() {
   return {
     group,
     update(time) {
-      haloMaterial.opacity = 0.115 + Math.sin(time * 0.28) * 0.012;
+      haloMaterial.opacity = 0.075 + Math.sin(time * 0.28) * 0.01;
       beamMaterial.uniforms.uTime.value = time;
     },
     dispose() {
@@ -439,7 +439,7 @@ export function createSnow({ count = 1300 } = {}) {
   const tones = [
     new THREE.Color('#fff8f0'),
     new THREE.Color('#ffd5df'),
-    new THREE.Color('#ffe2bd'),
+    new THREE.Color('#ffe4ee'),
   ];
 
   for (let i = 0; i < count; i += 1) {
@@ -519,7 +519,7 @@ const bokehVertex = /* glsl */ `
     vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
     float twinkle = 0.48 + 0.52 * sin(uTime * 0.6 + aPhase * 6.28318);
     vColor = aColor;
-    vAlpha = (0.12 + twinkle * 0.32) * (1.0 - smoothstep(9.0, 28.0, -mvPosition.z));
+    vAlpha = (0.09 + twinkle * 0.25) * (1.0 - smoothstep(9.0, 28.0, -mvPosition.z));
     gl_PointSize = min(22.0, aSize * uPixelRatio * (92.0 / max(3.0, -mvPosition.z)));
     gl_Position = projectionMatrix * mvPosition;
   }
@@ -545,8 +545,8 @@ export function createGroundGlow() {
   const planeMaterial = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uColorA: { value: new THREE.Color('#ff8aa9') },
-      uColorB: { value: new THREE.Color('#ffd093') },
+      uColorA: { value: new THREE.Color('#ff7fa9') },
+      uColorB: { value: new THREE.Color('#ffc0d7') },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -568,7 +568,7 @@ export function createGroundGlow() {
         float ring = exp(-pow((radial - 0.4) * 7.5, 2.0));
         float ripple = 0.82 + 0.18 * sin(uTime * 0.46 + radial * 12.0);
         vec3 color = mix(uColorA, uColorB, smoothstep(0.0, 0.74, radial));
-        float alpha = (core * 0.17 + ring * 0.075) * ripple;
+        float alpha = (core * 0.13 + ring * 0.055) * ripple;
         gl_FragColor = vec4(color * (0.6 + core * 1.1), alpha);
       }
     `,
@@ -591,7 +591,7 @@ export function createGroundGlow() {
   const phases = new Float32Array(bokehCount);
   const tones = [
     new THREE.Color('#ffb1c2'),
-    new THREE.Color('#ffd39b'),
+    new THREE.Color('#ffc0d2'),
     new THREE.Color('#fff2dd'),
   ];
 

@@ -1,10 +1,9 @@
 export const CONFIG = {
   tree: {
-    height: 9.4,
+    height: 9.5,
     baseY: -3,
-    baseRadius: 3.28,
+    baseRadius: 3.55,
     turns: 5.65,
-    arms: 7,
   },
   photos: {
     maxDesktop: 8,

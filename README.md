@@ -7,7 +7,7 @@
 
 这是一个以 **Three.js + MediaPipe Hand Landmarker** 为核心的交互式 Web 体验。项目 fork 自 [yftan/christmas-tree](https://github.com/yftan/christmas-tree)，在原作“手势 + 照片云”的基础上重构了渲染、照片交互和状态机：
 
-- **Tree / Scatter 双状态**：每个粒子保存树形与星尘两组坐标；GSAP 只驱动一个 `uMorph` 标量，GPU 在顶点着色器里完成 1.4 万粒子的迁移。
+- **Tree / Scatter 双状态**：每个粒子保存树形与星尘两组坐标；GSAP 只驱动一个 `uMorph` 标量，GPU 在顶点着色器里完成 3 万粒子的迁移。
 - **隔空抓取**：食指指尖映射到 NDC，Raycaster 命中照片后捏合锁定；照片沿“相机前平面”跟随手指，松手保留位置、速度惯性并缓动面向相机。
 - **手势状态机**：`NONE / OPEN / FIST` 三种核心状态，`OPEN` 打散、`FIST` 合拢，横向移动旋转，捏合只处理照片；抓取期间其他手势被锁定，避免误触。
 
@@ -37,7 +37,7 @@
 
 ## 功能
 
-- **粒子圣诞树**：7 条螺旋光带 + 锥体体积粒子，桌面端约 1.4 万粒子；单次 `THREE.Points` 绘制。
+- **粒子圣诞树**：粉白锥体体积粒子 + 一条浓密螺旋光带，桌面端约 3 万粒子；单次 `THREE.Points` 绘制。
 - **星尘模式**：张开手掌打散、握拳合拢，两个状态间平滑迁移，星尘状态有差速旋涡与自由浮动。
 - **发光相框**：Shader 绘制圆角发光边框，照片从中心缓动飞入，轻微上下漂浮。
 - **隔空抓取**：指尖光标 → Raycaster → 捏合锁定 → 跟随手指 → 松手惯性停留。
@@ -162,7 +162,7 @@ aScatter  = [cos(scatterAngle) * scatterRadius, scatterY, sin(...) * 0.82]
 vec3 p = mix(position, aScatter, uMorph);
 ```
 
-GSAP 不逐个修改 14k 个顶点，而是修改一个 uniform：
+GSAP 不逐个修改 30k 个顶点，而是修改一个 uniform：
 
 ```js
 gsap.to(material.uniforms.uMorph, {
@@ -260,7 +260,7 @@ const target = camera.position.clone().addScaledVector(dir, grabDistance);
 `src/config.js`：
 
 ```js
-tree: { height: 9.4, baseRadius: 3.28, turns: 5.65, arms: 7 }
+tree: { height: 9.5, baseRadius: 3.55, turns: 5.65 }
 photos: { maxDesktop: 8, maxMobile: 6 }
 bloom: { strength: 0.68, radius: 0.52, threshold: 0.86 }
 gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }

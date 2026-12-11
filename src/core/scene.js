@@ -100,7 +100,7 @@ export class ChristmasScene {
 
     this.tree = new ParticleTree({
       isMobile: this.isMobile,
-      count: this.isMobile ? 8200 : 14200,
+      count: this.isMobile ? 15000 : 30000,
     });
     this.scene.add(this.tree.group);
 
@@ -215,7 +215,8 @@ export class ChristmasScene {
     this.camera.lookAt(0.15, mobile ? 1.5 : 1.95, 0);
 
     this.tree.group.position.x = this.centerX;
-    this.tree.group.scale.setScalar(this.treeScale);
+    const treeSpread = width <= 760 ? 1.15 : width <= 1024 ? 1.22 : 1.3;
+    this.tree.group.scale.set(this.treeScale * treeSpread, this.treeScale, this.treeScale * treeSpread);
 
     const treeTip = (CONFIG.tree.baseY + CONFIG.tree.height) * this.treeScale;
     this.star.group.position.set(this.centerX, treeTip + 0.34, 0.02);
