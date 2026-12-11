@@ -44,7 +44,7 @@
 - **凝望模式**：鼠标点击金色小球也会展开成 2D 照片；`Esc` 或点击空白返回。
 - **氛围层**：树顶星芒、星空、飘雪、地面光斑、体积雾光、`UnrealBloomPass` 后处理。
 - **本地照片**：手机可从相册或相机添加，桌面端支持多选 JPG / PNG / WebP / AVIF；浏览器内生成纹理，不上传服务器。
-- **音乐**：默认 96 秒原创免版税氛围曲 `Time Machine (Noël ambient edition)`；支持播放/暂停、进度、音量、本地音频上传。
+- **音乐**：默认曲目 `time machine (feat. aren park)` — mj apanay & aren park，3:45 完整版；支持播放/暂停、进度、音量、本地音频上传。
 - **响应式**：1440 / 1024 / 768 / 390 / 320 宽度均已完成布局检查。
 - **ASCII 模式**：顶部 `ASCII` 按钮可把粉色粒子树切换成字符光点树，支持连续闪烁与旋转。
 - **本地优先**：字体、WASM、模型、默认音乐全部在 `public/` 内，运行时不依赖 CDN。
@@ -115,12 +115,12 @@ pnpm build
 │       ├── GestureController.js  # MediaPipe 状态机、NDC、查看事件
 │       └── gesture-worker.js     # 独立识别线程（CPU delegate）
 ├── public/                       # 源码构建使用的公开资源
-│   ├── audio/time-machine.mp3    # 原创免版税氛围曲（可替换）
+│   ├── audio/time-machine.mp3    # 默认曲目（可替换）
 │   ├── fonts/                    # 本地 Cormorant Garamond + Manrope
 │   └── mediapipe/
 │       ├── hand_landmarker.task  # 本地 Hand Landmarker 模型
 │       └── wasm/                 # 本地 tasks-vision WASM
-├── scripts/generate_audio.py     # 默认音乐生成脚本
+├── scripts/build-web.mjs         # 把 dist/ 打包成单文件 web/index.html
 ├── docs/                         # 预览图
 └── vite.config.js
 ```
@@ -255,11 +255,11 @@ gsap.to(photo, {
 
 ## 修改指南
 
-### 替换默认音乐为你自己的 Time Machine
+### 替换默认音乐
 
-`public/audio/time-machine.mp3` 是一首 **原创、免版税的 96 秒氛围曲**，由 `scripts/generate_audio.py` 生成，并非某首已发行歌曲的录音。
+`public/audio/time-machine.mp3` 是 `time machine (feat. aren park)`（mj apanay / aren park）的 3:45 完整音频，来自用户指定的抖音作品 BGM。
 
-如果你拥有某首 Time Machine 录音的使用权：
+版权归原作者所有，本仓库仅作个人礼物页面使用；如果你要换掉它：
 
 1. 覆盖 `public/audio/time-machine.mp3`；
 2. 或直接在页面里点击音乐旁的「上传」按钮，本地播放，不会上传到任何服务器。
@@ -329,4 +329,4 @@ headless CPU 环境下识别约为 5fps，这是 SwiftShader/CPU 测试环境的
 - 视觉参考：[electronicminer/gesture-Christmas_tree-3d_with_photo](https://github.com/electronicminer/gesture-Christmas_tree-3d_with_photo)
 - [Three.js](https://threejs.org/) · [MediaPipe Tasks Vision](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) · [GSAP](https://gsap.com/) · [Vite](https://vite.dev/)
 
-本项目以 MIT License 发布，详见 [LICENSE](LICENSE)。默认音乐为原创免版税素材；示例照片为运行时生成的抽象占位图，上传真实照片后自动替换。
+本项目以 MIT License 发布，详见 [LICENSE](LICENSE)。默认音乐 `time machine (feat. aren park)` 版权归 mj apanay / aren park 所有，仅供个人非商用页面使用；示例照片为运行时生成的抽象占位图，上传真实照片后自动替换。

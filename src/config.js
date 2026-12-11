@@ -24,8 +24,8 @@ export const CONFIG = {
   },
   audio: {
     defaultTrack: 'audio/time-machine.mp3',
-    title: 'Time Machine',
-    artist: 'Noël ambient edition',
+    title: 'time machine (feat. aren park)',
+    artist: 'mj apanay · aren park',
   },
   gestures: {
     detectIntervalMs: 72,
