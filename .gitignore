@@ -23,12 +23,11 @@ dist-ssr
 *.sln
 *.sw?
 
-# Personal photos and media files
-public/photos/*.jpg
-public/photos/*.jpeg
-public/photos/*.png
-public/photos/*.gif
-public/photos/tmp/
+# Generated audio intermediate
+public/audio/*.wav
+scripts/__pycache__/
 
-# Keep README for documentation
-!public/photos/README.md
+# Local review artifacts
+.taste-skill/
+shots/
+*-render/

@@ -1,18 +1,199 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="zh-CN" data-type="experience">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Memory Vortex Tree</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-      @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=Inter:wght@300;400&display=swap');
-      body { margin: 0; background: #000; overflow: hidden; font-family: 'Inter', sans-serif; }
-      .cinzel { font-family: 'Cinzel', serif; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#050408" />
+    <meta name="page-type" content="experience" />
+    <meta name="site-kind" content="gaming" />
+    <meta
+      name="description"
+      content="一棵由粉色与金色粒子组成的圣诞树。上传照片，让回忆悬浮在星光里，并用手势旋转、凝望、抛起它们。"
+    />
+    <title>NOËL · 把回忆挂进星光里</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="./fonts/cormorant-garamond-500.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="./fonts/cormorant-garamond-italic-500.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="stylesheet" href="/src/styles.css" />
   </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/index.tsx"></script>
+  <body class="is-loading">
+    <canvas id="stage" aria-label="粉色与金色粒子组成的三维圣诞树，周围悬浮着回忆相框"></canvas>
+
+    <div class="vignette" aria-hidden="true"></div>
+    <div class="grain" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Noël 圣诞记忆树首页">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path
+            d="M16 2.5 18.7 12l9.9-2.8-7.4 6.9 7.4 6.9-9.9-2.8L16 29.5l-2.7-9.3-9.9 2.8 7.4-6.9-7.4-6.9 9.9 2.8Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="0.9"
+          />
+          <circle cx="16" cy="16" r="1.35" fill="currentColor" />
+        </svg>
+        <span class="brand-copy">
+          <span class="brand-name">NOËL</span>
+          <span class="brand-sub">a memory tree</span>
+        </span>
+      </a>
+
+      <div class="toolbar" role="group" aria-label="场景控制">
+        <span class="memory-count" id="memoryCount" aria-live="polite">4 张示例</span>
+
+        <button class="tool" id="uploadBtn" type="button" aria-label="上传本地照片">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+            <circle cx="9" cy="10" r="1.6" />
+            <path d="m5.8 17 3.6-3.8 2.7 2.5 2.4-2 3.7 3.3" />
+          </svg>
+          <span>放入回忆</span>
+        </button>
+
+        <button class="tool" id="musicBtn" type="button" aria-label="播放背景音乐" aria-pressed="false">
+          <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>音乐</span>
+        </button>
+
+        <button class="tool" id="gestureBtn" type="button" aria-label="开启摄像头手势控制" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8.2 11.3V6.6a1.55 1.55 0 0 1 3.1 0v3.9" />
+            <path d="M11.3 10.1V5.4a1.55 1.55 0 0 1 3.1 0v4.7" />
+            <path d="M14.4 10.4V7.2a1.5 1.5 0 0 1 3 0v5.1" />
+            <path d="M8.2 10.6 6.7 9.2a1.6 1.6 0 0 0-2.3 2.2l4.4 5.3c1 1.2 2.4 1.9 4 1.9h1.3a5.8 5.8 0 0 0 5.8-5.8v-1.5" />
+          </svg>
+          <span>手势</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="hero" id="hero">
+      <p class="eyebrow"><span aria-hidden="true"></span> 2026 · YOUR PRIVATE CONSTELLATION</p>
+      <h1>
+        <span>把回忆，</span>
+        <em>挂进星光里。</em>
+      </h1>
+      <p class="lede">
+        一棵只属于你的粒子圣诞树。放入照片，让它们在粉色星光里漂浮、发光，等一只手来轻轻转动。
+      </p>
+      <div class="hero-actions">
+        <button class="btn-primary" id="heroUpload" type="button">
+          <span>放入一张回忆</span>
+          <span class="plus" aria-hidden="true">+</span>
+        </button>
+        <button class="btn-ghost" id="heroGesture" type="button">
+          用手势控制
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      <p class="micro">JPG / PNG / WebP · 最多 8 张 · 全部在本地浏览器处理</p>
+    </main>
+
+    <div class="hintbar" aria-hidden="true">
+      <span>拖动旋转</span><i></i><span>滚轮缩放</span><i></i><span>点击相框凝视</span>
+    </div>
+
+    <section class="music-dock" id="musicDock" aria-label="背景音乐">
+      <button class="play-button" id="playBtn" type="button" aria-label="播放 Time Machine">
+        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M8.5 5.8v12.4L18.6 12 8.5 5.8Z" fill="currentColor" />
+        </svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="7" y="5.8" width="3.4" height="12.4" rx="1" fill="currentColor" />
+          <rect x="13.6" y="5.8" width="3.4" height="12.4" rx="1" fill="currentColor" />
+        </svg>
+      </button>
+
+      <div class="track">
+        <div class="track-heading">
+          <span class="track-name" id="trackName">Time Machine</span>
+          <span class="track-tag">LOOP</span>
+        </div>
+        <div class="track-meta">
+          <span id="trackArtist">Noël ambient edition</span>
+          <span id="trackTime">00:00 / 00:00</span>
+        </div>
+        <input
+          class="seek"
+          id="seek"
+          type="range"
+          min="0"
+          max="1000"
+          value="0"
+          step="1"
+          aria-label="音乐播放进度"
+        />
+      </div>
+
+      <div class="volume">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 9.5v5h3.2l4.3 3.4V6.1L8.2 9.5H5Z" />
+          <path d="M16 9.2a4.2 4.2 0 0 1 0 5.6M18.6 6.8a7.6 7.6 0 0 1 0 10.4" />
+        </svg>
+        <input
+          id="volume"
+          type="range"
+          min="0"
+          max="100"
+          value="62"
+          aria-label="音量"
+        />
+      </div>
+
+      <button class="dock-icon" id="audioUpload" type="button" aria-label="上传本地音乐">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 16V4.5M7.8 8.7 12 4.5l4.2 4.2" />
+          <path d="M5 14.5v3A2.5 2.5 0 0 0 7.5 20h9a2.5 2.5 0 0 0 2.5-2.5v-3" />
+        </svg>
+      </button>
+    </section>
+
+    <aside class="camera-panel" id="cameraPanel" aria-label="手势摄像头预览" hidden>
+      <div class="camera-head">
+        <span class="live"><i aria-hidden="true"></i>HAND TRACKING</span>
+        <button class="camera-close" id="closeCamera" type="button" aria-label="关闭手势摄像头">×</button>
+      </div>
+      <div class="camera-stage">
+        <video id="cameraVideo" playsinline muted></video>
+        <canvas id="cameraCanvas" aria-hidden="true"></canvas>
+        <div class="camera-status" id="cameraStatus" role="status" aria-live="polite">正在打开摄像头…</div>
+      </div>
+      <div class="camera-foot">
+        <span id="gestureLabel">等待手掌</span>
+        <span id="gestureFps">15 FPS</span>
+      </div>
+      <div class="camera-tips" aria-hidden="true">
+        <span>✋ 旋转 / 归树</span><span>✊ 星尘</span><span>🤏 抓取</span><span>✌ 归位</span><span>👍 音乐</span>
+      </div>
+    </aside>
+
+    <div class="focus-ui" id="focusUi" hidden>
+      <div class="focus-index"><span id="focusNumber">01</span><span id="focusMeta">/ 04 · 凝望中</span></div>
+      <button class="focus-exit" id="exitFocus" type="button">返回 <kbd>Esc</kbd></button>
+    </div>
+
+    <div class="drop-hint" id="dropHint" aria-hidden="true">
+      <span class="drop-star">✦</span>
+      <strong>松手，把回忆放进星光里</strong>
+      <small>JPG / PNG / WebP</small>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <div class="loader" id="loader">
+      <div class="loader-star" aria-hidden="true">✦</div>
+      <p>正在点亮你的树</p>
+      <span>LIGHTING THE CONSTELLATION</span>
+    </div>
+
+    <input id="photoInput" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden />
+    <input id="audioInput" type="file" accept="audio/*" hidden />
+
+    <noscript>
+      <div class="noscript">这个圣诞树需要 JavaScript 才能点亮。</div>
+    </noscript>
+
+    <script type="module" src="/src/main.js"></script>
   </body>
 </html>
