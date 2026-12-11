@@ -14,16 +14,12 @@ const STATES = Object.freeze({
   NONE: 'NONE',
   OPEN: 'OPEN',
   FIST: 'FIST',
-  VICTORY: 'VICTORY',
-  THUMB_UP: 'THUMB_UP',
 });
 
 const LABELS = {
-  NONE: '指向 · 抓取',
-  OPEN: '掌心 · 旋转',
-  FIST: '握拳 · 星尘',
-  VICTORY: '胜利 · 归位',
-  THUMB_UP: '点赞 · 音乐',
+  NONE: '移动 · 旋转',
+  OPEN: '掌心 · 打散',
+  FIST: '握拳 · 合拢',
   PINCH: '捏合 · 抓取',
   LOST: '等待手掌',
 };
@@ -49,10 +45,10 @@ function describeCameraError(error) {
 /**
  * MediaPipe hand state machine.
  *
- * Core states: NONE / OPEN / FIST / VICTORY, plus THUMB_UP as a music control.
- * Pinch is intentionally a boolean, not a fifth state: it drives grab/release
+ * Core states: NONE / OPEN / FIST. OPEN scatters the tree, FIST gathers it.
+ * Pinch is intentionally a boolean, not a fourth state: it drives grab/release
  * events and temporarily suppresses state transitions while the hand is
- * manipulating a photo.
+ * manipulating a photo. Horizontal palm motion always rotates the shape.
  */
 export class GestureController {
   constructor({ video, canvas, onGesture, onHand, onStatus, onFps } = {}) {
@@ -93,8 +89,7 @@ export class GestureController {
     this.wasPinching = false;
     this.lastFistAt = 0;
     this.lastOpenAt = 0;
-    this.lastVictoryAt = 0;
-    this.lastThumbAt = 0;
+    this.lastAnalysis = null;
     this.suppressActionsUntil = 0;
     this._handWasVisible = false;
 
@@ -422,14 +417,29 @@ export class GestureController {
   analyze(landmarks) {
     const wrist = landmarks[0];
     const palmSize = distance(wrist, landmarks[9]) || 0.08;
-    const extension = (tip, pip) =>
-      distance(landmarks[tip], wrist) > distance(landmarks[pip], wrist) * 1.16;
 
-    const index = extension(8, 5);
-    const middle = extension(12, 9);
-    const ring = extension(16, 13);
-    const pinky = extension(20, 17);
-    const thumb = distance(landmarks[4], wrist) > distance(landmarks[2], wrist) * 1.08;
+    // Joint-angle extension is orientation independent. Distance-from-wrist
+    // alone falsely reports curled fingers as extended when the hand turns.
+    const extendedByAngle = (mcpIndex, pipIndex, tipIndex) => {
+      const mcp = landmarks[mcpIndex];
+      const pip = landmarks[pipIndex];
+      const tip = landmarks[tipIndex];
+      const ax = pip.x - mcp.x;
+      const ay = pip.y - mcp.y;
+      const az = (pip.z || 0) - (mcp.z || 0);
+      const bx = tip.x - pip.x;
+      const by = tip.y - pip.y;
+      const bz = (tip.z || 0) - (pip.z || 0);
+      const aLength = Math.hypot(ax, ay, az) || 1e-5;
+      const bLength = Math.hypot(bx, by, bz) || 1e-5;
+      const dot = (ax * bx + ay * by + az * bz) / (aLength * bLength);
+      return dot > 0.55;
+    };
+
+    const index = extendedByAngle(5, 6, 8);
+    const middle = extendedByAngle(9, 10, 12);
+    const ring = extendedByAngle(13, 14, 16);
+    const pinky = extendedByAngle(17, 18, 20);
     const extended = [index, middle, ring, pinky].filter(Boolean).length;
     const pinchRatio = distance(landmarks[4], landmarks[8]) / palmSize;
     const indexToPalm = distance(landmarks[8], landmarks[9]) / palmSize;
@@ -440,21 +450,14 @@ export class GestureController {
       : pinchRatio < CONFIG.gestures.pinchOn;
     this.pinchLatched = pinching;
 
-    // A closed fist also brings thumb and index tips together. Requiring an
-    // extended finger or an index tip away from the palm avoids that collision.
-    const isGrabPinch = pinching && (extended >= 2 || indexToPalm > 1.0);
-
-    const thumbUp =
-      thumb &&
-      extended === 0 &&
-      thumbReach > 0.95 &&
-      landmarks[4].y < wrist.y - palmSize * 0.5;
+    // A fist also brings thumb and index tips together. The angle-based finger
+    // count plus a minimum thumb reach keeps a closed fist from starting a grab.
+    const isGrabPinch =
+      pinching && (extended >= 2 || (indexToPalm > 1.05 && thumbReach > 0.8));
 
     let state = STATES.NONE;
     if (!isGrabPinch) {
       if (extended >= 4) state = STATES.OPEN;
-      else if (thumbUp) state = STATES.THUMB_UP;
-      else if (index && middle && !ring && !pinky) state = STATES.VICTORY;
       else if (extended <= 1) state = STATES.FIST;
     }
 
@@ -465,8 +468,6 @@ export class GestureController {
       middle,
       ring,
       pinky,
-      thumb,
-      thumbUp,
       extended,
       pinchRatio,
       indexToPalm,
@@ -481,6 +482,18 @@ export class GestureController {
     return this.analyze(landmarks).state;
   }
 
+  getDebugState() {
+    return {
+      mode: this.mode,
+      state: this.stable,
+      pinching: this.lastAnalysis?.pinching ?? false,
+      rawPinching: this.pinchLatched,
+      wasPinching: this.wasPinching,
+      ndc: { ...this.lastNdc },
+      analysis: this.lastAnalysis ? { ...this.lastAnalysis } : null,
+    };
+  }
+
   process(result, now) {
     const landmarks = result.landmarks?.[0];
     if (!landmarks) {
@@ -491,6 +504,15 @@ export class GestureController {
     this.lostFrames = 0;
 
     const info = this.analyze(landmarks);
+    this.lastAnalysis = {
+      state: info.state,
+      pinching: info.pinching,
+      extended: info.extended,
+      pinchRatio: info.pinchRatio,
+      indexToPalm: info.indexToPalm,
+      thumbReach: info.thumbReach,
+      ndc: info.ndc,
+    };
     const ndc = info.ndc;
 
     // Avoid a cursor sliding in from (0,0) when the first hand appears.
@@ -532,10 +554,12 @@ export class GestureController {
     // never accidentally toggle the particle mode or the music.
     this.onStatus?.('tracking', info.pinching ? LABELS.PINCH : LABELS[this.stable] || LABELS.NONE);
 
-    if (this.stable === STATES.OPEN && !info.pinching) {
+    // Horizontal palm movement rotates the current shape, whether it is a tree
+    // or a scattered cloud. Pinch has priority and never rotates the scene.
+    if (!info.pinching) {
       if (this.lastPalmX !== null) {
         const deltaX = info.palmX - this.lastPalmX;
-        if (Math.abs(deltaX) > 0.0015 && Math.abs(deltaX) < 0.22) {
+        if (Math.abs(deltaX) > 0.002 && Math.abs(deltaX) < 0.22) {
           this.onGesture?.({ type: 'rotate', deltaX, x: info.palmX, at: now });
         }
       }
@@ -595,24 +619,14 @@ export class GestureController {
     if (next === previous) return;
     if (now < this.suppressActionsUntil) return;
 
-    if (next === STATES.FIST && now - this.lastFistAt > CONFIG.gestures.cooldownMs) {
-      this.lastFistAt = now;
-      this.onGesture?.({ type: 'toggleScatter', at: now });
-    }
-
     if (next === STATES.OPEN && now - this.lastOpenAt > CONFIG.gestures.cooldownMs) {
       this.lastOpenAt = now;
-      this.onGesture?.({ type: 'treeMode', at: now });
+      this.onGesture?.({ type: 'scatter', at: now });
     }
 
-    if (next === STATES.VICTORY && now - this.lastVictoryAt > CONFIG.gestures.cooldownMs) {
-      this.lastVictoryAt = now;
-      this.onGesture?.({ type: 'victory', at: now });
-    }
-
-    if (next === STATES.THUMB_UP && now - this.lastThumbAt > CONFIG.gestures.cooldownMs) {
-      this.lastThumbAt = now;
-      this.onGesture?.({ type: 'thumbUp', at: now });
+    if (next === STATES.FIST && now - this.lastFistAt > CONFIG.gestures.cooldownMs) {
+      this.lastFistAt = now;
+      this.onGesture?.({ type: 'gather', at: now });
     }
   }
 

@@ -50,7 +50,6 @@ const uiState = {
   lastHoverCheck: 0,
   demoTipShown: false,
   lastGrabMissAt: 0,
-  modeLockUntil: 0,
 };
 
 let scene;
@@ -132,7 +131,7 @@ async function enableGestures() {
   try {
     await gesture.enable();
     uiState.cameraOpen = true;
-    showToast('手势已开启 · 掌心旋转 / 握拳星尘 / 捏合抓取 / 点赞切歌', 4600);
+    showToast('手势已开启 · 张手打散 / 握拳合拢 / 移动旋转 / 捏合抓取', 4600);
   } catch (error) {
     console.error(error);
     uiState.cameraOpen = false;
@@ -176,24 +175,17 @@ function handleGesture(event) {
     case 'rotate':
       scene.addHandRotation(event.deltaX);
       break;
-    case 'toggleScatter': {
-      const mode = scene.tree.toggleScatterMode();
-      uiState.modeLockUntil = now + 850;
-      showToast(mode === 'scatter' ? '星尘模式 · 握拳或张开手掌回到树形' : '圣诞树模式 · 回忆重新归位', 2600);
-      break;
-    }
-    case 'treeMode':
-      if (scene.tree.mode === 'scatter' && now >= uiState.modeLockUntil) {
-        scene.tree.setMode('tree');
-        showToast('圣诞树模式', 2000);
+    case 'scatter':
+      if (scene.tree.mode !== 'scatter') {
+        scene.tree.setMode('scatter');
+        showToast('打散 · 粒子变成星尘，移动手掌继续旋转', 2600);
       }
       break;
-    case 'victory':
-      gallery.resetLayout();
-      showToast('照片归位 · 回到属于它们的光轨', 2400);
-      break;
-    case 'thumbUp':
-      audio.toggle();
+    case 'gather':
+      if (scene.tree.mode !== 'tree') {
+        scene.tree.setMode('tree');
+        showToast('合拢 · 星尘重新聚成圣诞树', 2400);
+      }
       break;
     case 'grabstart': {
       const grabbed = gallery.beginGrab(event.ndc);

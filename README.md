@@ -1,7 +1,7 @@
 # NOËL · 粒子光效圣诞树
 
 > 一棵会呼吸、会发光、也会“看”你的 3D 圣诞树。  
-> 上传照片，让回忆悬浮在粉色星光里；握拳让它们散成星尘，再用手指把照片隔空抓下来。
+> 上传照片，让回忆悬浮在粉色星光里；张开手掌把圣诞树打成星尘，握拳让它重新聚拢，再用手把照片隔空抓下来。
 
 ![NOËL 粒子圣诞树预览](docs/preview.jpg)
 
@@ -9,7 +9,7 @@
 
 - **Tree / Scatter 双状态**：每个粒子保存树形与星尘两组坐标；GSAP 只驱动一个 `uMorph` 标量，GPU 在顶点着色器里完成 1.4 万粒子的迁移。
 - **隔空抓取**：食指指尖映射到 NDC，Raycaster 命中照片后捏合锁定；照片沿“相机前平面”跟随手指，松手保留位置、速度惯性并缓动面向相机。
-- **手势状态机**：`NONE / OPEN / FIST / VICTORY`，辅以 `THUMB_UP` 和捏合抓取；抓取期间其他手势被锁定，避免误触。
+- **手势状态机**：`NONE / OPEN / FIST` 三种核心状态，`OPEN` 打散、`FIST` 合拢，横向移动旋转，捏合只处理照片；抓取期间其他手势被锁定，避免误触。
 
 - Fork 仓库：[ler2008/christmas-tree](https://github.com/ler2008/christmas-tree)
 - 参考项目：[yftan/christmas-tree](https://github.com/yftan/christmas-tree)（156 stars）
@@ -20,7 +20,7 @@
 ## 功能
 
 - **粒子圣诞树**：7 条螺旋光带 + 锥体体积粒子，桌面端约 1.4 万粒子；单次 `THREE.Points` 绘制。
-- **星尘模式**：握拳切换 Tree ↔ Scatter，两个状态间平滑迁移，星尘状态有差速旋涡与自由浮动。
+- **星尘模式**：张开手掌打散、握拳合拢，两个状态间平滑迁移，星尘状态有差速旋涡与自由浮动。
 - **发光相框**：Shader 绘制圆角发光边框，照片从中心缓动飞入，轻微上下漂浮。
 - **隔空抓取**：指尖光标 → Raycaster → 捏合锁定 → 跟随手指 → 松手惯性停留。
 - **凝望模式**：鼠标点击照片仍会放大到镜头前；`Esc` 或点击空白返回。
@@ -173,7 +173,7 @@ const dir = v.sub(camera.position).normalize();
 const target = camera.position.clone().addScaledVector(dir, grabDistance);
 ```
 
-抓取期间 `main.js` 直接忽略 `rotate / toggleScatter / treeMode / victory / thumbUp`，直到 `grabend`，实现“抓取优先级最高”。
+抓取期间 `main.js` 直接忽略 `rotate / scatter / gather`，直到 `grabend`，实现“抓取优先级最高”。
 
 ![隔空抓取](docs/grab.jpg)
 
@@ -181,22 +181,21 @@ const target = camera.position.clone().addScaledVector(dir, grabDistance);
 
 `GestureController` 每秒最多识别约 14 次（`detectIntervalMs: 72`），相机流降到 480×360，识别在 Web Worker 的 CPU delegate 中执行；渲染循环不等待识别结果。
 
-核心状态：`NONE / OPEN / FIST / VICTORY`，辅助状态：`THUMB_UP`，独立布尔：`pinching`。
+核心状态：`NONE / OPEN / FIST`，独立布尔：`pinching`。没有点赞、没有 V 手势。
 
 | 手势 | 判定 | 动作 |
 |---|---|---|
-| ✋ `OPEN` | 四指伸直 ≥ 4 | 进入 OPEN 时如果处于星尘状态 → 回树；OPEN 横向移动 → 旋转树 |
-| ✊ `FIST` | 伸直手指 ≤ 1 | 切换 Tree ↔ Scatter（900ms 冷却） |
-| ✌ `VICTORY` | 食指 + 中指伸直，无名指 + 小指收起 | 所有照片回到光轨 |
-| 👍 `THUMB_UP` | 仅拇指伸直、拇指尖离掌根足够远且朝上 | 播放 / 暂停音乐 |
-| 🤏 `pinch` | 拇指/食指距离 / 手掌尺寸 < 0.36，且食指离开掌根 | 开始抓取；松开 → `grabend` |
+| ✋ `OPEN` | 四指伸直 ≥ 4 | 粒子打散为星尘 |
+| ✊ `FIST` | 伸直手指 ≤ 1 | 星尘重新聚拢成圣诞树 |
+| ↔ 手部横移 | 任意非捏合手型，掌心中点横向位移 | 旋转当前形态（树或星尘） |
+| 🤏 `pinch` | 拇指/食指距离 / 手掌尺寸 < 0.36，且满足抓取条件 | 开始抓取；松开 → `grabend` |
 
 防误判：
 
-- 握拳也会让拇指和食指靠近，所以捏合还要求“有其他手指伸直”或“食指指尖离掌根足够远”。
-- `THUMB_UP` 不只看拇指是否伸直，还检查拇指尖是否离开手掌中心；避免普通握拳被识别成点赞。
-- 抓取期间状态自动静音，不会在拖照片时误触发星尘模式或音乐。
+- 握拳也会让拇指和食指靠近，所以捏合还要求“有其他手指伸直”或“食指指尖离掌根足够远”，并设置了拇指离掌根的最小距离。
+- 抓取期间状态自动静音，不会在拖照片时误触发打散或合拢。
 - 抓取结束有 460ms 动作抑制，防止松手瞬间的状态跳变引发误操作。
+- 手指伸直使用关节夹角判断，而不是离手腕的距离；手旋转时更稳定。
 
 ### 4. 帧率无关的动画
 
@@ -269,13 +268,15 @@ gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 - 页面加载无 console error、无失败请求；
 - 照片上传、示例照片替换、相框凝望、`Esc` 返回、默认音乐播放、音频上传、拖动旋转、滚轮缩放均通过；
 - MediaPipe Worker 在开发服务器与生产构建下均成功加载；
-- `OPEN / FIST / VICTORY / THUMB_UP / pinch` 的分类函数通过合成关键点测试；
-- 状态机 → `ParticleTree` 星尘切换、`THUMB_UP` → 音乐、`VICTORY` → 归位、`pinch` → `beginGrab` → 跟随 → 松手释放的链路通过事件注入测试；
-- 抓取照片沿指尖 NDC 移动、释放后保留位置并保持 Billboard 朝向。
+- `OPEN / FIST / pinch` 的分类函数通过合成关键点测试；
+- 状态机 → `ParticleTree` 打散/合拢、手部横移 → 旋转、`pinch` → `beginGrab` → 跟随 → 松手释放的链路通过事件注入测试；
+- 抓取照片沿指尖 NDC 移动、释放后保留位置并保持 Billboard 朝向；
+- **真实摄像头校准**：在可见 Edge 窗口中（不保存视频）确认 `OPEN` 连续 57 帧全部识别，`FIST` 42/57 帧识别（其余 15 帧为从张开到握拳的过渡），捏合单独测试中产生 23 个有效抓取帧；手指伸直判定已从“离手腕距离”改为“关节夹角”，避免手旋转时误判；
+- 已按最新要求移除 `VICTORY` 和 `THUMB_UP`：张开只打散、握拳只合拢、横移旋转、捏合只处理照片。
 
-仍需你在真实设备上确认：
+仍建议你本人在真实设备上确认：
 
-- 真实摄像头下的手势舒适度与阈值；
+- 最终的打散 / 合拢 / 抓取联动手感与阈值；
 - 不同机器/浏览器中的 GPU 与摄像头性能差异；
 - HTTPS 部署后的摄像头权限流程。
 
