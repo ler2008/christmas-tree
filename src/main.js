@@ -141,7 +141,12 @@ async function enableGestures() {
     dom.gestureBtn.setAttribute('aria-pressed', 'false');
     dom.gestureBtn.setAttribute('aria-label', '开启摄像头手势控制');
     dom.heroGesture.textContent = '用手势控制';
-    showToast(error.message || '摄像头启动失败，请检查权限。', 5000);
+    showToast(
+      error?.name === 'NotAllowedError'
+        ? '摄像头权限被拒绝，请在浏览器地址栏重新允许。'
+        : error.message || '摄像头启动失败，请检查权限。',
+      5000,
+    );
   }
 }
 
