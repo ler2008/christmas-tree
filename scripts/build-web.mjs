@@ -34,7 +34,9 @@ if (!appJs || !appCss) fail('dist/assets is missing the app bundle; run `vite bu
 if (!worker || !vision) fail('dist/assets is missing the MediaPipe chunks.');
 
 const html = await readFile(join(dist, 'index.html'), 'utf8');
-const css = await readFile(join(dist, 'assets', appCss), 'utf8');
+// Vite rewrites CSS asset URLs relative to assets/*.css; the page inlines the
+// CSS at the document root, so those parent-relative paths must be flattened.
+const css = (await readFile(join(dist, 'assets', appCss), 'utf8')).replaceAll('url(../', 'url(./');
 let js = await readFile(join(dist, 'assets', appJs), 'utf8');
 
 // Stable asset names: the page is a single file, so the worker paths must not
