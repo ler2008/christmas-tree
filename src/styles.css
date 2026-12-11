@@ -1615,3 +1615,38 @@ body.is-ready .loader {
     transform: none;
   }
 }
+
+/* --------------------------------- sharing --------------------------------- */
+.share-tool svg {
+  stroke-width: 1.2;
+}
+
+@media (max-width: 380px) {
+  .topbar {
+    gap: 8px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .brand {
+    gap: 7px;
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+  }
+
+  .brand-name {
+    font-size: 16px;
+  }
+
+  .toolbar {
+    gap: 3px;
+  }
+
+  .tool {
+    width: 40px;
+    height: 40px;
+  }
+}

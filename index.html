@@ -10,6 +10,26 @@
       name="description"
       content="一棵由粉色与金色粒子组成的圣诞树。上传照片，让回忆悬浮在星光里，并用手势旋转、凝望、抛起它们。"
     />
+    <link rel="canonical" href="https://ler2008.github.io/christmas-tree/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="NOËL" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="NOËL · 把回忆挂进星光里" />
+    <meta property="og:description" content="一棵会发光的粒子圣诞树。放入照片，让回忆悬浮在粉色星光里；张开手打散，握拳合拢。" />
+    <meta property="og:url" content="https://ler2008.github.io/christmas-tree/" />
+    <meta property="og:image" content="https://ler2008.github.io/christmas-tree/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="750" />
+    <meta property="og:image:alt" content="NOËL 粒子光效圣诞树预览" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="NOËL · 把回忆挂进星光里" />
+    <meta name="twitter:description" content="一棵会发光的粒子圣诞树。放入照片，让回忆悬浮在粉色星光里。" />
+    <meta name="twitter:image" content="https://ler2008.github.io/christmas-tree/preview.jpg" />
+    <meta name="twitter:image:alt" content="NOËL 粒子光效圣诞树预览" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="NOËL" />
     <title>NOËL · 把回忆挂进星光里</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="./fonts/cormorant-garamond-500.ttf" as="font" type="font/ttf" crossorigin />
@@ -42,7 +62,7 @@
       <div class="toolbar" role="group" aria-label="场景控制">
         <span class="memory-count" id="memoryCount" aria-live="polite">4 张示例</span>
 
-        <button class="tool" id="uploadBtn" type="button" aria-label="上传本地照片">
+        <button class="tool" id="uploadBtn" type="button" aria-label="从相册或相机添加照片">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
             <circle cx="9" cy="10" r="1.6" />
@@ -54,6 +74,16 @@
         <button class="tool" id="musicBtn" type="button" aria-label="播放背景音乐" aria-pressed="false">
           <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <span>音乐</span>
+        </button>
+
+        <button class="tool share-tool" id="shareBtn" type="button" aria-label="分享这棵圣诞树">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="18" cy="5.5" r="2.2" />
+            <circle cx="6" cy="12" r="2.2" />
+            <circle cx="18" cy="18.5" r="2.2" />
+            <path d="m8 10.9 8-4.2M8 13.1l8 4.2" />
+          </svg>
+          <span>分享</span>
         </button>
 
         <button class="tool" id="gestureBtn" type="button" aria-label="开启摄像头手势控制" aria-pressed="false">
@@ -87,7 +117,7 @@
           <span aria-hidden="true">→</span>
         </button>
       </div>
-      <p class="micro">JPG / PNG / WebP · 最多 8 张 · 全部在本地浏览器处理</p>
+        <p class="micro">从相册或相机添加 · 最多 8 张 · 全部在本地浏览器处理</p>
     </main>
 
     <div class="hintbar" aria-hidden="true">
@@ -187,12 +217,80 @@
       <span>LIGHTING THE CONSTELLATION</span>
     </div>
 
-    <input id="photoInput" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden />
+    <input id="photoInput" type="file" accept="image/*" multiple hidden />
     <input id="audioInput" type="file" accept="audio/*" hidden />
 
     <noscript>
       <div class="noscript">这个圣诞树需要 JavaScript 才能点亮。</div>
     </noscript>
+
+    <script>
+      (() => {
+        const button = document.getElementById('shareBtn');
+        if (!button) return;
+        const canonical = 'https://ler2008.github.io/christmas-tree/';
+        const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
+        const canonicalHost =
+          location.hostname === 'ler2008.github.io' &&
+          location.pathname.startsWith('/christmas-tree');
+        const shareUrl = localHost || canonicalHost ? canonical : location.href.split('#')[0];
+        const toast = document.getElementById('toast');
+        let timer = 0;
+
+        const notify = (message) => {
+          if (!toast) return;
+          window.clearTimeout(timer);
+          toast.textContent = message;
+          toast.classList.add('is-visible');
+          timer = window.setTimeout(() => toast.classList.remove('is-visible'), 2800);
+        };
+
+        const copyFallback = () => {
+          const area = document.createElement('textarea');
+          area.value = shareUrl;
+          area.setAttribute('readonly', '');
+          area.style.position = 'fixed';
+          area.style.left = '-9999px';
+          document.body.appendChild(area);
+          area.select();
+          let copied = false;
+          try {
+            copied = document.execCommand('copy');
+          } catch (error) {}
+          area.remove();
+          if (!copied) window.prompt('复制这个链接分享给朋友：', shareUrl);
+          return copied;
+        };
+
+        button.addEventListener('click', async () => {
+          const payload = {
+            title: 'NOËL · 把回忆挂进星光里',
+            text: '一棵会发光的粒子圣诞树，放照片、用手势打散它。',
+            url: shareUrl,
+          };
+
+          const canNativeShare =
+            typeof navigator.share === 'function' &&
+            window.matchMedia('(pointer: coarse)').matches;
+
+          if (canNativeShare) {
+            try {
+              await navigator.share(payload);
+              return;
+            } catch (error) {
+              if (error?.name === 'AbortError') return;
+            }
+          }
+
+          try {
+            await navigator.clipboard.writeText(shareUrl);
+            notify('分享链接已复制');
+          } catch (error) {
+            notify(copyFallback() ? '分享链接已复制' : '请复制链接分享');
+          }
+        });
+      })();
+    </script>
 
     <script type="module" src="/src/main.js"></script>
   </body>

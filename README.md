@@ -17,6 +17,24 @@
 
 ---
 
+## 直接使用的网页版
+
+公网地址：**https://ler2008.github.io/christmas-tree/**
+
+手机和电脑都可以直接打开这个地址；右上角新增了「分享」按钮，手机会调起系统分享面板，桌面端会复制链接。摄像头/手势需要 HTTPS 或 localhost，GitHub Pages 已经满足。第一次点「手势」时浏览器会请求摄像头权限，允许后才会启动识别。
+
+仓库里 `main` 保存完整源码和 `web/` 静态目录，`gh-pages` 保存线上发布版本；修改 `web/` 后重新发布到 `gh-pages` 即可更新公网页面。
+
+如果只想在本机使用，也可以双击 `web/启动网页.bat`：
+
+1. 双击 `web/启动网页.bat`
+2. 浏览器会自动打开 `http://127.0.0.1:4173/`
+3. 使用期间保持命令行窗口开启
+
+`web/index.html` 是单 HTML 入口，CSS 与应用 JS 已内联；手势模型、WASM、字体和默认音乐作为本地资源随目录一起加载。摄像头和 MediaPipe Worker 必须通过 `localhost` 访问，**不能直接双击 `index.html`**。
+
+---
+
 ## 功能
 
 - **粒子圣诞树**：7 条螺旋光带 + 锥体体积粒子，桌面端约 1.4 万粒子；单次 `THREE.Points` 绘制。
@@ -25,7 +43,7 @@
 - **隔空抓取**：指尖光标 → Raycaster → 捏合锁定 → 跟随手指 → 松手惯性停留。
 - **凝望模式**：鼠标点击照片仍会放大到镜头前；`Esc` 或点击空白返回。
 - **氛围层**：树顶星芒、星空、飘雪、地面光斑、体积雾光、`UnrealBloomPass` 后处理。
-- **本地照片**：多选 JPG / PNG / WebP / AVIF，浏览器内生成纹理，不上传服务器。
+- **本地照片**：手机可从相册或相机添加，桌面端支持多选 JPG / PNG / WebP / AVIF；浏览器内生成纹理，不上传服务器。
 - **音乐**：默认 96 秒原创免版税氛围曲 `Time Machine (Noël ambient edition)`；支持播放/暂停、进度、音量、本地音频上传。
 - **响应式**：1440 / 1024 / 768 / 390 / 320 宽度均已完成布局检查。
 - **本地优先**：字体、WASM、模型、默认音乐全部在 `public/` 内，运行时不依赖 CDN。
@@ -34,7 +52,9 @@
 
 ---
 
-## 快速开始
+## 从源码开发
+
+如果只是想打开网页，直接用上面的 `web/启动网页.bat` 即可；下面是从源码启动的方式。
 
 环境要求：Node.js 20+，推荐 Chrome / Edge（WebGL2、Worker、`createImageBitmap`）。
 
@@ -68,7 +88,15 @@ pnpm build
 
 ```text
 .
-├── index.html                    # UI：上传、音乐、摄像头、凝望、手势图例
+├── web/                          # 可直接运行的静态网页版（无需 Node.js）
+│   ├── index.html                # 单 HTML 入口：内联 CSS + 应用 JS
+│   ├── hand-worker.js            # 手势识别 Worker
+│   ├── vision_bundle.js          # 主线程识别回退包
+│   ├── audio/                    # 默认音乐
+│   ├── fonts/                    # 本地字体
+│   ├── mediapipe/                # 本地模型 + WASM
+│   └── 启动网页.bat              # 本地 HTTP 启动脚本
+├── index.html                    # 开发入口：上传、音乐、摄像头、凝望、手势图例
 ├── src/
 │   ├── main.js                   # 入口：控制器装配、UI 事件、手势映射
 │   ├── config.js                 # 树、照片、Bloom、音频、手势阈值
@@ -81,7 +109,7 @@ pnpm build
 │       ├── audio.js              # 预取、播放/暂停、进度、上传
 │       ├── GestureController.js  # MediaPipe 状态机、NDC、抓取事件
 │       └── gesture-worker.js     # 独立识别线程（CPU delegate）
-├── public/
+├── public/                       # 源码构建使用的公开资源
 │   ├── audio/time-machine.mp3    # 原创免版税氛围曲（可替换）
 │   ├── fonts/                    # 本地 Cormorant Garamond + Manrope
 │   └── mediapipe/
@@ -91,6 +119,8 @@ pnpm build
 ├── docs/                         # 预览图
 └── vite.config.js
 ```
+
+> `node_modules/` 和 `dist/` 是开发依赖与构建缓存，本次已清理。需要继续开发时执行 `npm install`，构建时执行 `npm run build` 即可重新生成。
 
 ---
 
