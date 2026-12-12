@@ -1,5 +1,13 @@
 import { CONFIG, asset } from '../config.js';
 import GestureWorker from './gesture-worker.js?worker';
+import {
+  DEFAULT_THRESHOLDS,
+  OneEuroFilter,
+  STATES,
+  classifyFrame,
+  measureHand,
+} from './hand-metrics.js';
+import { CALIBRATION_STEPS, GestureCalibration, downloadCalibration } from './gesture-calibration.js';
 
 const HAND_CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -10,12 +18,6 @@ const HAND_CONNECTIONS = [
   [0, 17],
 ];
 
-const STATES = Object.freeze({
-  NONE: 'NONE',
-  OPEN: 'OPEN',
-  FIST: 'FIST',
-});
-
 const LABELS = {
   NONE: '移动 · 旋转',
   OPEN: '掌心 · 打散',
@@ -24,7 +26,6 @@ const LABELS = {
   LOST: '等待手掌',
 };
 
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 function describeCameraError(error) {
@@ -81,17 +82,44 @@ export class GestureController {
     this.stable = STATES.NONE;
     this.candidate = STATES.NONE;
     this.candidateFrames = 0;
+    this.stateChangedAt = 0;
     this.lostFrames = 0;
     this.lastPalmX = null;
     this.lastNdc = { x: 0, y: 0 };
     this.smoothNdc = { x: 0, y: 0 };
     this.pinchLatched = false;
+    this.pinchFrames = 0;
+    this.pinchReleaseFrames = 0;
     this.wasPinching = false;
     this.lastFistAt = 0;
     this.lastOpenAt = 0;
     this.lastAnalysis = null;
+    this.lastFeatures = null;
     this.suppressActionsUntil = 0;
     this._handWasVisible = false;
+
+    // Per-user threshold overrides, loaded once and refreshed by calibration.
+    this.calibration = new GestureCalibration();
+    const saved = GestureCalibration.load();
+    if (saved) this.calibration.applyRecord(saved);
+    this.thresholds = { ...DEFAULT_THRESHOLDS, ...this.calibration.thresholds };
+
+    // Smoothed landmark metrics; raw frames are noisy enough to make the
+    // threshold crossings flicker.
+    this.smooth = {
+      index: null,
+      middle: null,
+      ring: null,
+      pinky: null,
+      thumb: null,
+      pinch: null,
+      palm: null,
+      facing: null,
+      palmX: null,
+      reach: null,
+    };
+    this.ndcFilterX = new OneEuroFilter({ minCutoff: 1.6, beta: 0.05 });
+    this.ndcFilterY = new OneEuroFilter({ minCutoff: 1.6, beta: 0.05 });
 
     this._loop = this._loop.bind(this);
   }
@@ -121,9 +149,9 @@ export class GestureController {
         audio: false,
         video: {
           facingMode: 'user',
-          width: { ideal: 480 },
-          height: { ideal: 360 },
-          frameRate: { ideal: 30, max: 30 },
+          width: { ideal: CONFIG.gestures.camera.width },
+          height: { ideal: CONFIG.gestures.camera.height },
+          frameRate: { ideal: CONFIG.gestures.camera.frameRate, max: 30 },
         },
       });
 
@@ -266,9 +294,9 @@ export class GestureController {
         },
         runningMode: 'VIDEO',
         numHands: 1,
-        minHandDetectionConfidence: 0.55,
-        minHandPresenceConfidence: 0.55,
-        minTrackingConfidence: 0.55,
+        minHandDetectionConfidence: 0.6,
+        minHandPresenceConfidence: 0.6,
+        minTrackingConfidence: 0.6,
       };
 
       try {
@@ -414,83 +442,173 @@ export class GestureController {
     };
   }
 
-  analyze(landmarks) {
-    const wrist = landmarks[0];
-    const palmSize = distance(wrist, landmarks[9]) || 0.08;
+  get aspect() {
+    const { videoWidth, videoHeight } = this.video || {};
+    if (videoWidth && videoHeight) return videoWidth / videoHeight;
+    return 4 / 3;
+  }
 
-    // Joint-angle extension is orientation independent. Distance-from-wrist
-    // alone falsely reports curled fingers as extended when the hand turns.
-    const extendedByAngle = (mcpIndex, pipIndex, tipIndex) => {
-      const mcp = landmarks[mcpIndex];
-      const pip = landmarks[pipIndex];
-      const tip = landmarks[tipIndex];
-      const ax = pip.x - mcp.x;
-      const ay = pip.y - mcp.y;
-      const az = (pip.z || 0) - (mcp.z || 0);
-      const bx = tip.x - pip.x;
-      const by = tip.y - pip.y;
-      const bz = (tip.z || 0) - (pip.z || 0);
-      const aLength = Math.hypot(ax, ay, az) || 1e-5;
-      const bLength = Math.hypot(bx, by, bz) || 1e-5;
-      const dot = (ax * bx + ay * by + az * bz) / (aLength * bLength);
-      return dot > 0.55;
-    };
+  /**
+   * Exponential smoothing of the landmark metrics. Raw frames jitter by a few
+   * percent, which is enough to make a threshold crossing oscillate; smoothing
+   * the scalars (not the 3D points) keeps the geometry exact while the decision
+   * becomes stable.
+   */
+  settleMetrics(raw) {
+    const s = this.smooth;
+    const alpha = 0.55;
+    const ema = (prev, next) => (prev === null ? next : prev + (next - prev) * alpha);
 
-    const index = extendedByAngle(5, 6, 8);
-    const middle = extendedByAngle(9, 10, 12);
-    const ring = extendedByAngle(13, 14, 16);
-    const pinky = extendedByAngle(17, 18, 20);
-    const extended = [index, middle, ring, pinky].filter(Boolean).length;
-    const pinchRatio = distance(landmarks[4], landmarks[8]) / palmSize;
-    const indexToPalm = distance(landmarks[8], landmarks[9]) / palmSize;
-    const thumbReach = distance(landmarks[4], landmarks[9]) / palmSize;
+    s.index = ema(s.index, raw.fingers.index.straight);
+    s.middle = ema(s.middle, raw.fingers.middle.straight);
+    s.ring = ema(s.ring, raw.fingers.ring.straight);
+    s.pinky = ema(s.pinky, raw.fingers.pinky.straight);
+    s.thumb = ema(s.thumb, raw.thumb.straight);
+    s.pinch = ema(s.pinch, raw.pinchRatio);
+    s.palm = ema(s.palm, raw.palmWidth);
+    s.facing = ema(s.facing, raw.facing);
+    s.palmX = ema(s.palmX, raw.palmX);
+    s.reach = ema(s.reach, raw.pinchReach);
 
-    const pinching = this.pinchLatched
-      ? pinchRatio < CONFIG.gestures.pinchOff
-      : pinchRatio < CONFIG.gestures.pinchOn;
-    this.pinchLatched = pinching;
-
-    // A fist also brings thumb and index tips together. The angle-based finger
-    // count plus a minimum thumb reach keeps a closed fist from starting a grab.
-    const isGrabPinch =
-      pinching && (extended >= 2 || (indexToPalm > 1.05 && thumbReach > 0.8));
-
-    let state = STATES.NONE;
-    if (!isGrabPinch) {
-      if (extended >= 4) state = STATES.OPEN;
-      else if (extended <= 1) state = STATES.FIST;
-    }
-
+    const values = [s.index, s.middle, s.ring, s.pinky];
     return {
-      state,
-      pinching: isGrabPinch,
-      index,
-      middle,
-      ring,
-      pinky,
-      extended,
-      pinchRatio,
-      indexToPalm,
-      thumbReach,
-      ndc: GestureController.toNdc(landmarks[8]),
-      palmX: 1 - (landmarks[0].x + landmarks[5].x + landmarks[17].x) / 3,
-      palmSize,
+      ...raw,
+      fingers: {
+        index: { straight: s.index },
+        middle: { straight: s.middle },
+        ring: { straight: s.ring },
+        pinky: { straight: s.pinky },
+      },
+      thumb: { straight: s.thumb },
+      straightMin: Math.min(...values),
+      straightMax: Math.max(...values),
+      straightMean: values.reduce((sum, value) => sum + value, 0) / values.length,
+      pinchRatio: s.pinch,
+      pinchReach: s.reach,
+      palmWidth: s.palm,
+      facing: s.facing,
+      palmX: s.palmX,
     };
+  }
+
+  resetSmoothing() {
+    Object.keys(this.smooth).forEach((key) => {
+      this.smooth[key] = null;
+    });
+    this.ndcFilterX.reset();
+    this.ndcFilterY.reset();
+  }
+
+  analyze(landmarks, { smoothed = false } = {}) {
+    const raw = measureHand(landmarks, { aspect: this.aspect });
+    if (!raw) return null;
+    const features = smoothed ? this.settleMetrics(raw) : raw;
+    const classified = classifyFrame(features, this.stable, this.thresholds);
+    return { ...features, ...classified };
   }
 
   classify(landmarks) {
-    return this.analyze(landmarks).state;
+    const info = this.analyze(landmarks);
+    return info ? info.state : STATES.NONE;
   }
+
+  /**
+   * Pinch is latched with confirm/release frame counts and a reach test: a fist
+   * also brings thumb and index tips together, but it collapses them onto the
+   * palm, whereas a real pinch is held out in front of the hand.
+   */
+  updatePinch(features, now) {
+    const thresholds = this.thresholds;
+    const reachOk = features.pinchReach > 0.6;
+
+    if (!this.pinchLatched) {
+      const wantsPinch = features.pinchRatio <= thresholds.pinchOn && reachOk;
+      this.pinchFrames = wantsPinch ? this.pinchFrames + 1 : 0;
+      if (this.pinchFrames >= thresholds.pinchConfirmFrames) {
+        this.pinchLatched = true;
+        this.wasPinching = true;
+        this.pinchReleaseFrames = 0;
+        this.onGesture?.({
+          type: 'grabstart',
+          ndc: { ...this.lastNdc },
+          rawNdc: features.ndc,
+          at: now,
+        });
+      }
+    } else {
+      const wantsRelease = features.pinchRatio >= thresholds.pinchOff || !reachOk;
+      this.pinchReleaseFrames = wantsRelease ? this.pinchReleaseFrames + 1 : 0;
+      if (this.pinchReleaseFrames >= thresholds.pinchReleaseFrames) {
+        this.pinchLatched = false;
+        this.wasPinching = false;
+        this.pinchFrames = 0;
+        this.suppressActionsUntil = now + 460;
+        this.onGesture?.({ type: 'grabend', ndc: { ...this.lastNdc }, at: now });
+      }
+    }
+
+    return this.pinchLatched;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /*                            calibration                             */
+  /* ------------------------------------------------------------------ */
+
+  get calibrationSteps() {
+    return CALIBRATION_STEPS;
+  }
+
+  startCalibration() {
+    this.resetSmoothing();
+    this.calibration.setVideoSize(this.video?.videoWidth, this.video?.videoHeight);
+    this.stable = STATES.NONE;
+    this.candidate = STATES.NONE;
+    this.candidateFrames = 0;
+    return this.calibration.start();
+  }
+
+  cancelCalibration() {
+    this.calibration.cancel();
+    this.thresholds = { ...DEFAULT_THRESHOLDS, ...this.calibration.thresholds };
+  }
+
+  finishCalibration() {
+    const record = this.calibration.finish();
+    const saved = this.calibration.save();
+    this.thresholds = { ...DEFAULT_THRESHOLDS, ...this.calibration.thresholds };
+    this.resetSmoothing();
+    return { record, saved };
+  }
+
+  resetCalibration() {
+    this.calibration.reset();
+    this.thresholds = { ...DEFAULT_THRESHOLDS };
+    this.resetSmoothing();
+  }
+
+  exportCalibration() {
+    const record = this.calibration.record;
+    if (!record) return 0;
+    return downloadCalibration(record);
+  }
+
 
   getDebugState() {
     return {
       mode: this.mode,
       state: this.stable,
-      pinching: this.lastAnalysis?.pinching ?? false,
-      rawPinching: this.pinchLatched,
+      candidate: this.candidate,
+      pinching: this.pinchLatched,
       wasPinching: this.wasPinching,
+      confidence: this.lastAnalysis?.confidence ?? 0,
       ndc: { ...this.lastNdc },
       analysis: this.lastAnalysis ? { ...this.lastAnalysis } : null,
+      thresholds: { ...this.thresholds },
+      calibrated: this.calibration.hasData,
+      calibration: this.calibration.active
+        ? { step: this.calibration.currentStep?.id ?? null, progress: this.calibration.progress }
+        : null,
+      samples: this.calibration.samples.length,
     };
   }
 
@@ -503,96 +621,130 @@ export class GestureController {
 
     this.lostFrames = 0;
 
-    const info = this.analyze(landmarks);
-    this.lastAnalysis = {
-      state: info.state,
-      pinching: info.pinching,
-      extended: info.extended,
-      pinchRatio: info.pinchRatio,
-      indexToPalm: info.indexToPalm,
-      thumbReach: info.thumbReach,
-      ndc: info.ndc,
-    };
-    const ndc = info.ndc;
-
-    // Avoid a cursor sliding in from (0,0) when the first hand appears.
-    if (!this._handWasVisible) {
-      this.smoothNdc.x = ndc.x;
-      this.smoothNdc.y = ndc.y;
-      this._handWasVisible = true;
+    const raw = measureHand(landmarks, { aspect: this.aspect });
+    if (!raw) {
+      this._handleLostHand(now);
+      return;
     }
+    this.lastFeatures = raw;
 
-    // Smooth the fingertip at detection rate; PhotoInteraction adds render-rate
-    // damping for the visible cursor and the grabbed photo.
-    this.smoothNdc.x += (ndc.x - this.smoothNdc.x) * 0.6;
-    this.smoothNdc.y += (ndc.y - this.smoothNdc.y) * 0.6;
+    const features = this.settleMetrics(raw);
+    const classified = classifyFrame(features, this.stable, this.thresholds);
+
+    // Cursor: a one-euro filter keeps still fingertips steady without adding
+    // lag during fast movement.
+    if (!this._handWasVisible) {
+      this._handWasVisible = true;
+      this.ndcFilterX.reset();
+      this.ndcFilterY.reset();
+      this.smoothNdc.x = features.ndc.x;
+      this.smoothNdc.y = features.ndc.y;
+    }
+    this.smoothNdc.x = this.ndcFilterX.filter(features.ndc.x, now);
+    this.smoothNdc.y = this.ndcFilterY.filter(features.ndc.y, now);
     this.lastNdc = { x: this.smoothNdc.x, y: this.smoothNdc.y };
+
+    const pinching = this.updatePinch(features, now);
+
+    const extended = [
+      features.fingers.index.straight,
+      features.fingers.middle.straight,
+      features.fingers.ring.straight,
+      features.fingers.pinky.straight,
+    ].filter((value) => value >= this.thresholds.openStay).length;
+
+    this.lastAnalysis = {
+      state: classified.state,
+      pinching,
+      confidence: classified.confidence,
+      extended,
+      straightMean: features.straightMean,
+      straightMin: features.straightMin,
+      straightMax: features.straightMax,
+      pinchRatio: features.pinchRatio,
+      pinchReach: features.pinchReach,
+      thumb: features.thumb.straight,
+      facing: features.facing,
+      ndc: features.ndc,
+      palmX: features.palmX,
+    };
 
     this.onHand?.({
       active: true,
       ndc: { ...this.lastNdc },
-      rawNdc: ndc,
-      state: info.state,
-      pinching: info.pinching,
+      rawNdc: features.ndc,
+      state: classified.state,
+      pinching,
+      confidence: classified.confidence,
       at: now,
     });
 
-    if (info.state === this.candidate) {
+    // Gesture transitions are muted while pinching (a grab must never toggle
+    // the particle mode) and while calibrating (so the guided poses are safe).
+    const muted = pinching || this.calibration.active;
+
+    if (classified.state === this.candidate) {
       this.candidateFrames += 1;
     } else {
-      this.candidate = info.state;
+      this.candidate = classified.state;
       this.candidateFrames = 1;
     }
 
-    if (this.candidateFrames >= 2 && this.candidate !== this.stable) {
+    if (
+      !muted &&
+      this.candidate !== this.stable &&
+      this.candidateFrames >= this.thresholds.stateFrames &&
+      now - this.stateChangedAt >= this.thresholds.stateMinDwellMs
+    ) {
       const previous = this.stable;
       this.stable = this.candidate;
-      this.handleTransition(previous, this.stable, info, now);
+      this.stateChangedAt = now;
+      this.handleTransition(previous, this.stable, features, now);
     }
 
-    // While pinching, the state machine is deliberately muted so a grab can
-    // never accidentally toggle the particle mode or the music.
-    this.onStatus?.('tracking', info.pinching ? LABELS.PINCH : LABELS[this.stable] || LABELS.NONE);
-
-    // Horizontal palm movement rotates the current shape, whether it is a tree
-    // or a scattered cloud. Pinch has priority and never rotates the scene.
-    if (!info.pinching) {
+    // Horizontal palm movement rotates the shape. Pinch always wins: while a
+    // photo is held, moving the hand must not also spin the tree.
+    if (!pinching) {
       if (this.lastPalmX !== null) {
-        const deltaX = info.palmX - this.lastPalmX;
-        if (Math.abs(deltaX) > 0.002 && Math.abs(deltaX) < 0.22) {
-          this.onGesture?.({ type: 'rotate', deltaX, x: info.palmX, at: now });
+        const deltaX = features.palmX - this.lastPalmX;
+        if (
+          Math.abs(deltaX) > this.thresholds.rotateDeadZone &&
+          Math.abs(deltaX) < 0.22
+        ) {
+          this.onGesture?.({
+            type: 'rotate',
+            deltaX: deltaX * this.thresholds.rotateGain,
+            x: features.palmX,
+            at: now,
+          });
         }
       }
-      this.lastPalmX = info.palmX;
+      this.lastPalmX = features.palmX;
     } else {
       this.lastPalmX = null;
     }
 
-    if (info.pinching && !this.wasPinching) {
-      this.wasPinching = true;
-      this.onGesture?.({
-        type: 'grabstart',
-        ndc: { ...this.lastNdc },
-        rawNdc: ndc,
-        at: now,
-      });
-    } else if (!info.pinching && this.wasPinching) {
-      this.wasPinching = false;
-      this.suppressActionsUntil = now + 460;
-      this.onGesture?.({
-        type: 'grabend',
-        ndc: { ...this.lastNdc },
-        at: now,
-      });
+    if (this.calibration.active) {
+      this.calibration.setVideoSize(this.video?.videoWidth, this.video?.videoHeight);
+      const step = this.calibration.tick(now);
+      if (step) this.calibration.push(step, features, { extended });
     }
+
+    const label = pinching ? LABELS.PINCH : LABELS[this.stable] || LABELS.NONE;
+    const percent =
+      this.stable === STATES.NONE ? '' : ` · ${Math.round(classified.confidence * 100)}%`;
+    this.onStatus?.('tracking', `${label}${percent}`);
   }
 
   _handleLostHand(now) {
     this.lostFrames += 1;
     if (this.lostFrames <= 5) return;
 
-    if (this.wasPinching) {
+    if (this.pinchLatched) {
+      this.pinchLatched = false;
       this.wasPinching = false;
+      this.pinchFrames = 0;
+      this.pinchReleaseFrames = 0;
       this.suppressActionsUntil = now + 460;
       this.onGesture?.({
         type: 'grabend',
@@ -610,8 +762,9 @@ export class GestureController {
     this.stable = STATES.NONE;
     this.candidate = STATES.NONE;
     this.candidateFrames = 0;
+    this.stateChangedAt = 0;
     this.lastPalmX = null;
-    this.pinchLatched = false;
+    this.resetSmoothing();
     this.onStatus?.('ready', LABELS.LOST);
   }
 

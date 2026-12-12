@@ -1101,6 +1101,140 @@ body.music-playing .play-button .icon-pause {
   white-space: nowrap;
 }
 
+/* ------------------------------ calibration ------------------------------- */
+
+.camera-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.camera-calib {
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 214, 200, 0.18);
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(249, 239, 232, 0.6);
+  font-family: inherit;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.camera-calib:hover {
+  color: var(--ivory);
+  border-color: rgba(255, 214, 200, 0.36);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.calib-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  border-radius: 18px;
+  background: rgba(6, 4, 8, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.calib-card {
+  width: 100%;
+  padding: 10px 11px 9px;
+  border: 1px solid rgba(255, 215, 205, 0.16);
+  border-radius: 13px;
+  background: rgba(16, 9, 14, 0.9);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+}
+
+.calib-step {
+  margin: 0 0 3px;
+  color: var(--ivory);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.calib-hint {
+  margin: 0 0 8px;
+  color: rgba(249, 239, 232, 0.52);
+  font-size: 8.5px;
+  line-height: 1.45;
+}
+
+.calib-bar {
+  height: 3px;
+  margin-bottom: 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.calib-bar i {
+  display: block;
+  width: 0%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ffb7c8, #ffd9a4);
+  transition: width 0.12s linear;
+}
+
+.calib-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.calib-btn {
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 214, 200, 0.24);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ivory);
+  font-family: inherit;
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: background 0.2s ease, opacity 0.2s ease;
+}
+
+.calib-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.calib-btn.ghost {
+  background: transparent;
+  color: rgba(249, 239, 232, 0.62);
+}
+
+.calib-btn[disabled] {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.calib-meta {
+  margin: 7px 0 0;
+  color: rgba(249, 239, 232, 0.4);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 760px) {
+  /* The phone panel is only 162px wide; let the calibration card borrow a bit
+     more room from the left instead of squeezing the buttons. */
+  .calib-panel {
+    inset: 0 0 0 auto;
+    width: 236px;
+    padding: 8px;
+    place-items: center start;
+  }
+
+  .calib-card {
+    padding: 9px 10px 8px;
+  }
+}
+
 /* --------------------------------- focus ui -------------------------------- */
 
 .focus-ui {

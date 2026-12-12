@@ -179,7 +179,10 @@
     <aside class="camera-panel" id="cameraPanel" aria-label="手势摄像头预览" hidden>
       <div class="camera-head">
         <span class="live"><i aria-hidden="true"></i>HAND TRACKING</span>
-        <button class="camera-close" id="closeCamera" type="button" aria-label="关闭手势摄像头">×</button>
+        <span class="camera-tools">
+          <button class="camera-calib" id="calibOpen" type="button" aria-label="校准手势识别">校准</button>
+          <button class="camera-close" id="closeCamera" type="button" aria-label="关闭手势摄像头">×</button>
+        </span>
       </div>
       <div class="camera-stage">
         <video id="cameraVideo" playsinline muted></video>
@@ -192,6 +195,19 @@
       </div>
       <div class="camera-tips" aria-hidden="true">
         <span>✋ 打散</span><span>✊ 合拢</span><span>🤏 看照片</span><span>↔ 移动旋转</span>
+      </div>
+      <div class="calib-panel" id="calibPanel" hidden>
+        <div class="calib-card" role="group" aria-label="手势校准">
+          <p class="calib-step" id="calibStep">校准手势</p>
+          <p class="calib-hint" id="calibHint">跟着提示做 5 个动作，约 15 秒；数据只保存在你的浏览器里</p>
+          <div class="calib-bar"><i id="calibBar"></i></div>
+          <div class="calib-actions">
+            <button class="calib-btn" id="calibStart" type="button">开始校准</button>
+            <button class="calib-btn ghost" id="calibExport" type="button" hidden>导出数据</button>
+            <button class="calib-btn ghost" id="calibClose" type="button">关闭</button>
+          </div>
+          <p class="calib-meta" id="calibMeta"></p>
+        </div>
       </div>
     </aside>
 

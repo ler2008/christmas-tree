@@ -122,7 +122,7 @@ const MOBILE_SLOTS = [
 const ORB_RADIUS = 0.36;
 // The cord is just long enough to read as a hanging thread.
 const HANG_LENGTH = 0.78;
-const ORB_SCALE_FACTOR = 1.2;
+const ORB_SCALE_FACTOR = 1.02;
 // How far the ball sits outside the cone surface at its own height: the back
 // half stays in the needles, the photo window stays clear of them.
 const ORB_PROUD = 0.32;

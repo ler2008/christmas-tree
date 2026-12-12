@@ -34,6 +34,15 @@ const dom = {
   gestureLabel: $('#gestureLabel'),
   gestureFps: $('#gestureFps'),
   closeCamera: $('#closeCamera'),
+  calibOpen: $('#calibOpen'),
+  calibPanel: $('#calibPanel'),
+  calibStep: $('#calibStep'),
+  calibHint: $('#calibHint'),
+  calibBar: $('#calibBar'),
+  calibMeta: $('#calibMeta'),
+  calibStart: $('#calibStart'),
+  calibExport: $('#calibExport'),
+  calibClose: $('#calibClose'),
   permHelp: $('#permHelp'),
   permClose: $('#permClose'),
   permRetry: $('#permRetry'),
@@ -55,6 +64,8 @@ const uiState = {
   demoTipShown: false,
   lastGrabMissAt: 0,
 };
+
+let calibRun = 0;
 
 let scene;
 let gallery;
@@ -162,13 +173,114 @@ function openPermHelp() {
   dom.permHelp.hidden = false;
   dom.permClose.focus?.();
 }
-
 function closePermHelp() {
   dom.permHelp.hidden = true;
 }
 
+/* ------------------------------ calibration ------------------------------- */
+
+function openCalibration() {
+  if (!uiState.cameraOpen) {
+    showToast('先打开「手势」，等摄像头就绪后再校准', 2800);
+    return;
+  }
+  dom.calibPanel.hidden = false;
+  dom.calibStep.textContent = '校准手势';
+  dom.calibHint.textContent = '跟着提示做 5 个动作，约 15 秒；数据只保存在你的浏览器里';
+  dom.calibBar.style.width = '0%';
+  dom.calibStart.disabled = false;
+  dom.calibStart.textContent = '开始校准';
+  dom.calibExport.hidden = !gesture?.calibration?.hasData;
+  dom.calibMeta.textContent = gesture?.calibration?.hasData
+    ? '已有校准记录，可随时重新校准或导出'
+    : '';
+}
+
+function closeCalibration() {
+  calibRun += 1;
+  if (gesture?.calibration?.active) gesture.cancelCalibration();
+  dom.calibPanel.hidden = true;
+}
+
+function startCalibration() {
+  if (!uiState.cameraOpen) {
+    showToast('摄像头还没就绪，稍等一下再校准', 2600);
+    return;
+  }
+  const step = gesture.startCalibration();
+  if (!step) return;
+
+  const run = (calibRun += 1);
+  dom.calibStart.disabled = true;
+  dom.calibStart.textContent = '校准中…';
+  dom.calibExport.hidden = true;
+  dom.calibMeta.textContent = '把手放进画面';
+  showToast('校准开始 · 跟着左上角的提示做动作', 2400);
+  trackCalibration(run);
+}
+
+function trackCalibration(run) {
+  const cal = gesture?.calibration;
+  if (!cal || run !== calibRun) return;
+
+  if (!cal.active) {
+    finishCalibrationUi();
+    return;
+  }
+
+  const step = cal.currentStep;
+  const overall = (cal.stepIndex + cal.progress) / cal.stepCount;
+  dom.calibBar.style.width = `${Math.round(overall * 100)}%`;
+
+  if (step) {
+    dom.calibStep.textContent = `${step.label} · ${Math.round(cal.progress * 100)}%`;
+    dom.calibHint.textContent = step.hint;
+  }
+
+  const lastSample = cal.samples[cal.samples.length - 1];
+  const stale = !lastSample || performance.now() - lastSample.at > 1200;
+  dom.calibMeta.textContent = stale
+    ? '没检测到手，请把手放进画面'
+    : `已采样 ${cal.samples.length} 帧`;
+
+  requestAnimationFrame(() => trackCalibration(run));
+}
+
+function finishCalibrationUi() {
+  const result = gesture.finishCalibration();
+  const record = result?.record;
+  if (!record || !record.stats.frames) {
+    dom.calibStart.disabled = false;
+    dom.calibStart.textContent = '重新校准';
+    dom.calibMeta.textContent = '没有采到数据，请把手放进画面后重试';
+    showToast('校准没有采到数据，请再试一次', 3200);
+    return;
+  }
+
+  dom.calibStep.textContent = '校准完成';
+  dom.calibHint.textContent = '新的阈值已生效，可以直接用手势了';
+  dom.calibBar.style.width = '100%';
+  dom.calibMeta.textContent = `采样 ${record.stats.frames} 帧 · 张开 ${record.stats.openMean} / 握拳 ${record.stats.fistMean} · ${result.saved ? '已保存到本机' : '未能保存'}`;
+  dom.calibStart.disabled = false;
+  dom.calibStart.textContent = '重新校准';
+  dom.calibExport.hidden = false;
+  showToast('校准完成 · 识别阈值已更新', 3200);
+}
+
+function exportCalibration() {
+  const size = gesture?.exportCalibration?.() ?? 0;
+  if (!size) {
+    showToast('还没有可导出的校准数据', 2600);
+    return;
+  }
+  showToast(`已导出校准数据（${Math.round(size / 1024)} KB）`, 3600);
+}
+
 function closeGestures() {
   if (!uiState.cameraOpen && !uiState.cameraRequested) return;
+  calibRun += 1;
+  if (gesture.calibration?.active) gesture.cancelCalibration();
+  dom.calibPanel.hidden = true;
   gesture.disable();
   uiState.cameraOpen = false;
   uiState.cameraRequested = false;
@@ -234,6 +346,10 @@ function bindEvents() {
     else enableGestures();
   });
   dom.closeCamera.addEventListener('click', closeGestures);
+  dom.calibOpen.addEventListener('click', openCalibration);
+  dom.calibStart.addEventListener('click', startCalibration);
+  dom.calibClose.addEventListener('click', closeCalibration);
+  dom.calibExport.addEventListener('click', exportCalibration);
   dom.permClose.addEventListener('click', closePermHelp);
   dom.permOk.addEventListener('click', closePermHelp);
   dom.permHelp.addEventListener('click', (event) => {

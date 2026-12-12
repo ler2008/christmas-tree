@@ -1,0 +1,356 @@
+/*
+ * Synthetic regression test for the hand classifier.
+ *
+ * Real camera data is irreplaceable for tuning, but the geometry of the
+ * classifier (rotation invariance, aspect correction, fist-vs-pinch) can be
+ * checked deterministically with a parametric hand model. Run:
+ *
+ *   node scripts/test-hand-metrics.mjs
+ */
+
+import {
+  DEFAULT_THRESHOLDS,
+  STATES,
+  classifyFrame,
+  measureHand,
+} from '../src/core/hand-metrics.js';
+import { GestureCalibration } from '../src/core/gesture-calibration.js';
+
+const TAU = Math.PI * 2;
+
+/* ------------------------------------------------------------------ */
+/*                        parametric hand model                        */
+/* ------------------------------------------------------------------ */
+
+// Local hand frame: wrist at the origin, +y towards the fingertips,
+// +x towards the pinky. One unit = one palm width.
+const FINGER_BASE = {
+  index: { x: -0.45, y: 1.0 },
+  middle: { x: -0.15, y: 1.02 },
+  ring: { x: 0.15, y: 0.99 },
+  pinky: { x: 0.45, y: 0.9 },
+};
+
+const SEGMENTS = [0.42, 0.26, 0.22];
+
+function buildFinger(base, bends) {
+  const points = [{ x: base.x, y: base.y }];
+  let angle = Math.PI / 2; // straight up
+  let cursor = { ...base };
+  for (let i = 0; i < 3; i += 1) {
+    angle -= bends[i] || 0;
+    cursor = {
+      x: cursor.x + Math.cos(angle) * SEGMENTS[i],
+      y: cursor.y + Math.sin(angle) * SEGMENTS[i],
+    };
+    points.push(cursor);
+  }
+  return points;
+}
+
+/**
+ * @param {object} options
+ * @param {number[][]} options.bends   per finger [mcp, pip, dip] bend in radians
+ * @param {boolean} options.thumbOut
+ * @param {[number, number]} options.pinch  where to pin the thumb/index tips
+ */
+function buildHand({ bends, thumbOut = true, pinch = null } = {}) {
+  const points = new Array(21);
+  points[0] = { x: 0, y: 0 };
+
+  // Thumb: CMC, MCP, IP, TIP.
+  const thumb = [
+    { x: 0.55, y: 0.22 },
+    { x: 0.78, y: 0.46 },
+    { x: 0.92, y: 0.72 },
+    { x: 1.0, y: 0.95 },
+  ];
+  if (!thumbOut) {
+    thumb[2] = { x: 0.7, y: 0.62 };
+    thumb[3] = { x: 0.55, y: 0.5 };
+  }
+  points[1] = thumb[0];
+  points[2] = thumb[1];
+  points[3] = thumb[2];
+  points[4] = thumb[3];
+
+  let slot = 5;
+  for (const [name, base] of Object.entries(FINGER_BASE)) {
+    const finger = buildFinger(base, bends[name] || [0, 0, 0]);
+    for (let i = 0; i < 4; i += 1) points[slot + i] = finger[i];
+    slot += 4;
+  }
+
+  if (pinch) {
+    const [px, py] = pinch;
+    // Index tip and thumb tip meet at the pinch point; the finger bends to reach
+    // it, which is what a real pinch looks like.
+    points[8] = { x: px, y: py };
+    points[7] = { x: px - 0.16, y: py - 0.16 };
+    points[6] = { x: px - 0.1, y: py - 0.44 };
+    points[4] = { x: px + 0.02, y: py - 0.02 };
+    points[3] = { x: px + 0.28, y: py - 0.18 };
+    points[2] = { x: px + 0.44, y: py - 0.42 };
+  }
+
+  return points;
+}
+
+function transform(points, { scale = 0.18, offset = { x: 0.5, y: 0.72 }, rotate = 0, tilt = 0 } = {}) {
+  return points.map((point) => {
+    let { x, y } = point;
+    // In-plane rotation.
+    const cos = Math.cos(rotate);
+    const sin = Math.sin(rotate);
+    const rx = x * cos - y * sin;
+    const ry = x * sin + y * cos;
+    // Out-of-plane tilt: compress x and add depth, like turning the palm.
+    const z = rx * Math.sin(tilt);
+    const px = rx * Math.cos(tilt);
+    return {
+      x: offset.x + px * scale,
+      y: offset.y - ry * scale,
+      z: z * scale,
+    };
+  });
+}
+
+const metrics = (points, aspect = 4 / 3) => measureHand(points, { aspect });
+const stateOf = (points, aspect = 4 / 3, prev = STATES.NONE) =>
+  classifyFrame(metrics(points, aspect), prev, DEFAULT_THRESHOLDS);
+
+/* ------------------------------------------------------------------ */
+/*                               fixtures                              */
+/* ------------------------------------------------------------------ */
+
+const OPEN = { bends: { index: [0, 0, 0], middle: [0, 0, 0], ring: [0, 0, 0], pinky: [0, 0, 0] } };
+const FIST = {
+  bends: {
+    index: [1.35, 1.75, 1.25],
+    middle: [1.35, 1.75, 1.25],
+    ring: [1.35, 1.75, 1.25],
+    pinky: [1.35, 1.75, 1.25],
+  },
+  thumbOut: false,
+};
+const POINT = {
+  bends: {
+    index: [0, 0, 0],
+    middle: [1.35, 1.75, 1.25],
+    ring: [1.35, 1.75, 1.25],
+    pinky: [1.35, 1.75, 1.25],
+  },
+  thumbOut: false,
+};
+const PINCH = {
+  bends: {
+    index: [0.2, 1.05, 1.0],
+    middle: [1.3, 1.6, 1.1],
+    ring: [1.3, 1.6, 1.1],
+    pinky: [1.3, 1.6, 1.1],
+  },
+  thumbOut: true,
+  pinch: [0.32, 1.9],
+};
+
+const hands = {
+  open: transform(buildHand(OPEN)),
+  fist: transform(buildHand(FIST)),
+  point: transform(buildHand(POINT)),
+  pinch: transform(buildHand(PINCH)),
+};
+
+/* ------------------------------------------------------------------ */
+/*                                checks                              */
+/* ------------------------------------------------------------------ */
+
+let failures = 0;
+const check = (name, condition, detail = '') => {
+  if (!condition) {
+    failures += 1;
+    console.log(`FAIL  ${name}${detail ? ` — ${detail}` : ''}`);
+  } else {
+    console.log(`ok    ${name}`);
+  }
+};
+
+const openMetrics = metrics(hands.open);
+const fistMetrics = metrics(hands.fist);
+const pointMetrics = metrics(hands.point);
+const pinchMetrics = metrics(hands.pinch);
+
+console.log('\n— raw metrics —');
+console.log('open   straight', round(openMetrics.straightMin), '..', round(openMetrics.straightMax), 'pinch', round(pinchMetrics.pinchRatio));
+console.log('fist   straight', round(fistMetrics.straightMin), '..', round(fistMetrics.straightMax));
+console.log('point  straight', round(pointMetrics.straightMin), '..', round(pointMetrics.straightMax));
+console.log('pinch  ratio', round(pinchMetrics.pinchRatio), 'reach', round(pinchMetrics.pinchReach));
+console.log('fist   pinch ratio', round(fistMetrics.pinchRatio), 'reach', round(fistMetrics.pinchReach));
+
+console.log('\n— classification —');
+check('open hand → OPEN', stateOf(hands.open).state === STATES.OPEN);
+check('fist → FIST', stateOf(hands.fist).state === STATES.FIST);
+check('pointing → NONE', stateOf(hands.point).state === STATES.NONE);
+check(
+  'pinch is a pinch, not a fist',
+  pinchMetrics.pinchRatio < DEFAULT_THRESHOLDS.pinchOn && pinchMetrics.pinchReach > 0.6,
+  `ratio=${round(pinchMetrics.pinchRatio)} reach=${round(pinchMetrics.pinchReach)}`,
+);
+check(
+  'fist collapses the pinch point (grab guard)',
+  fistMetrics.pinchReach < 0.6,
+  `reach=${round(fistMetrics.pinchReach)}`,
+);
+
+console.log('\n— rotation invariance —');
+for (const rotate of [0.4, Math.PI / 2, -1.1]) {
+  const open = transform(buildHand(OPEN), { rotate });
+  const fist = transform(buildHand(FIST), { rotate });
+  check(`open @ ${round(rotate)} rad → OPEN`, stateOf(open).state === STATES.OPEN);
+  check(`fist @ ${round(rotate)} rad → FIST`, stateOf(fist).state === STATES.FIST);
+}
+for (const tilt of [0.5, 1.0]) {
+  const open = transform(buildHand(OPEN), { tilt });
+  check(`open tilted ${tilt} rad → OPEN`, stateOf(open).state === STATES.OPEN);
+}
+
+console.log('\n— scale invariance —');
+for (const scale of [0.1, 0.32]) {
+  const open = transform(buildHand(OPEN), { scale });
+  const fist = transform(buildHand(FIST), { scale });
+  check(`open @ scale ${scale} → OPEN`, stateOf(open).state === STATES.OPEN);
+  check(`fist @ scale ${scale} → FIST`, stateOf(fist).state === STATES.FIST);
+}
+
+console.log('\n— aspect correction —');
+// Emulate a camera: the physical hand is the same, but MediaPipe normalises x
+// by the frame width and y by the frame height. A 16:9 frame therefore squashes
+// x; measureHand must undo that. Without the correction the metrics drift.
+const toCamera = (points, aspect) =>
+  points.map((point) => ({ x: point.x / aspect, y: point.y, z: (point.z || 0) / aspect }));
+
+for (const aspect of [1.0, 1.7777, 4 / 3]) {
+  const open = toCamera(transform(buildHand(OPEN)), aspect);
+  const fist = toCamera(transform(buildHand(FIST)), aspect);
+  const pinch = toCamera(transform(buildHand(PINCH)), aspect);
+  check(`aspect ${round(aspect)} keeps OPEN`, stateOf(open, aspect).state === STATES.OPEN);
+  check(`aspect ${round(aspect)} keeps FIST`, stateOf(fist, aspect).state === STATES.FIST);
+  const p = metrics(pinch, aspect);
+  check(
+    `aspect ${round(aspect)} keeps the pinch`,
+    p.pinchRatio < DEFAULT_THRESHOLDS.pinchOn && p.pinchReach > 0.6,
+    `ratio=${round(p.pinchRatio)} reach=${round(p.pinchReach)}`,
+  );
+}
+
+// The correction has to actually change the numbers, otherwise the test above
+// would pass for free. A curled fist mixes x and y, so an anisotropic stretch
+// shows up in its straightness; a perfectly straight finger would not.
+const wideRaw = toCamera(transform(buildHand(FIST)), 16 / 9);
+const corrected = metrics(wideRaw, 16 / 9);
+const uncorrected = metrics(wideRaw, 1);
+check(
+  'aspect correction changes the metrics',
+  Math.abs(corrected.straightMean - uncorrected.straightMean) > 0.003,
+  `corrected=${round(corrected.straightMean)} raw=${round(uncorrected.straightMean)}`,
+);
+
+console.log('\n— hysteresis —');
+const openFromOpen = classifyFrame(openMetrics, STATES.OPEN, DEFAULT_THRESHOLDS);
+const openFromNone = classifyFrame(openMetrics, STATES.NONE, DEFAULT_THRESHOLDS);
+check('open stays OPEN', openFromOpen.state === STATES.OPEN);
+check('open enters from NONE', openFromNone.state === STATES.OPEN);
+
+/* ------------------------------------------------------------------ */
+/*                       calibration threshold fitting                */
+/* ------------------------------------------------------------------ */
+
+console.log('\n— calibration —');
+
+function fakeFeatures({ straight, pinch, reach = 1.0, thumb = 0.6 }) {
+  return {
+    fingers: {
+      index: { straight },
+      middle: { straight },
+      ring: { straight },
+      pinky: { straight },
+    },
+    thumb: { straight: thumb },
+    straightMin: straight,
+    straightMax: straight,
+    straightMean: straight,
+    pinchRatio: pinch,
+    pinchReach: reach,
+    palmWidth: 0.1,
+    palmX: 0.5,
+    facing: 0.9,
+    ndc: { x: 0, y: 0 },
+  };
+}
+
+function recordSession({ openStraight, fistStraight, pinchRatio, openPinch }) {
+  const calibration = new GestureCalibration();
+  calibration.start();
+  const push = (step, features, count) => {
+    for (let i = 0; i < count; i += 1) calibration.push({ id: step }, features);
+  };
+  push('open', fakeFeatures({ straight: openStraight, pinch: openPinch }), 40);
+  push('fist', fakeFeatures({ straight: fistStraight, pinch: 0.9, thumb: 0.2 }), 40);
+  push('pinch', fakeFeatures({ straight: 0.8, pinch: pinchRatio }), 30);
+  push('move', fakeFeatures({ straight: openStraight, pinch: openPinch }), 20);
+  push('still', fakeFeatures({ straight: openStraight, pinch: openPinch }), 20);
+  return calibration.finish();
+}
+
+const typical = recordSession({
+  openStraight: 0.95,
+  fistStraight: 0.45,
+  pinchRatio: 0.2,
+  openPinch: 0.9,
+});
+check('records every step', typical.stats.frames === 150, `frames=${typical.stats.frames}`);
+check(
+  'open threshold above fist threshold',
+  typical.thresholds.openEnter > typical.thresholds.fistStay,
+  `openEnter=${typical.thresholds.openEnter} fistStay=${typical.thresholds.fistStay}`,
+);
+check(
+  'pinch on/off are ordered',
+  typical.thresholds.pinchOn < typical.thresholds.pinchOff,
+  `on=${typical.thresholds.pinchOn} off=${typical.thresholds.pinchOff}`,
+);
+check(
+  'pinch on sits above the calibrated pinch',
+  typical.thresholds.pinchOn > typical.stats.pinchMedian,
+  `on=${typical.thresholds.pinchOn} pinch=${typical.stats.pinchMedian}`,
+);
+check(
+  'the recording classifies back correctly',
+  classifyFrame(fakeFeatures({ straight: typical.stats.openMean, pinch: 0.9 }), STATES.NONE, typical.thresholds).state === STATES.OPEN &&
+    classifyFrame(fakeFeatures({ straight: typical.stats.fistMean, pinch: 0.9 }), STATES.NONE, typical.thresholds).state === STATES.FIST,
+);
+
+// A tighter hand: open and fist are closer together. The fit must still leave a
+// usable dead band instead of producing thresholds that overlap.
+const tight = recordSession({
+  openStraight: 0.86,
+  fistStraight: 0.72,
+  pinchRatio: 0.26,
+  openPinch: 0.7,
+});
+check(
+  'tight hands still get a dead band',
+  tight.thresholds.openEnter - tight.thresholds.fistStay >= 0.05,
+  `openEnter=${tight.thresholds.openEnter} fistStay=${tight.thresholds.fistStay}`,
+);
+check(
+  'tight pinch stays ordered',
+  tight.thresholds.pinchOn < tight.thresholds.pinchOff,
+  `on=${tight.thresholds.pinchOn} off=${tight.thresholds.pinchOff}`,
+);
+
+function round(value) {
+  return Math.round(value * 100) / 100;
+}
+
+console.log(`\n${failures === 0 ? 'PASS' : `FAIL (${failures})`}: ${failures === 0 ? 'all checks passed' : 'see above'}`);
+process.exit(failures === 0 ? 0 : 1);

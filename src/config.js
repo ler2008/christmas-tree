@@ -33,13 +33,16 @@ export const CONFIG = {
     artist: 'Kevin MacLeod · incompetech.com',
   },
   gestures: {
-    detectIntervalMs: 72,
-    pinchOn: 0.36,
-    pinchOff: 0.48,
+    // 50 ms ≈ 20 Hz: enough temporal resolution for stable state changes without
+    // starving the render loop (detection runs in a worker).
+    detectIntervalMs: 50,
     rotateSensitivity: 7.6,
     swipeDistance: 0.16,
     swipeWindowMs: 460,
     cooldownMs: 900,
+    // Requested camera stream. Higher resolution helps landmark precision more
+    // than model size does.
+    camera: { width: 640, height: 480, frameRate: 30 },
   },
 };
 
