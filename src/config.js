@@ -36,7 +36,10 @@ export const CONFIG = {
     // 50 ms ≈ 20 Hz: enough temporal resolution for stable state changes without
     // starving the render loop (detection runs in a worker).
     detectIntervalMs: 50,
-    rotateSensitivity: 7.6,
+    // Hand palm travel (NDC of the camera frame) → spin speed. Raised from 7.6
+    // on request: a smaller hand movement now turns the balls further, so the
+    // gesture reads as "nudge the cloud" instead of "sweep the cloud".
+    rotateSensitivity: 9.4,
     swipeDistance: 0.16,
     swipeWindowMs: 460,
     cooldownMs: 900,

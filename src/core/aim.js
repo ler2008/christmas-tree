@@ -11,6 +11,12 @@
  * shorter distance and still cross the whole cloud, which is also what makes
  * *selecting* a ball feel like pointing instead of reaching.
  *
+ * Gain 2.85 (asked for on top of the first 2.2): the cloud is ±0.72 NDC wide, so
+ * crossing it end to end now costs 0.51 NDC of hand travel — about 70% of the
+ * 0.72 NDC a comfortable sweep covers — instead of the 0.65 NDC (90%) that 2.2
+ * still demanded. The remaining hand range piles up against the clamped edge
+ * rather than being consumed, so aiming stays pointing-sized.
+ *
  * Deliberate limits:
  *   - it is applied to the *aim point only* (cursor, ball picking, photo
  *     flipping). Gesture classification, hand rotation and the "分开" verdict
@@ -22,8 +28,8 @@
  *     flipping twitchier.
  */
 
-/** Screen magnification of hand travel. 2.2 × the recorded sweep covers the cloud. */
-export const AIM_GAIN = 2.2;
+/** Screen magnification of hand travel. 2.85 × the recorded sweep covers the cloud. */
+export const AIM_GAIN = 2.85;
 
 /**
  * Hand position that maps to the centre of the screen, in NDC of the camera

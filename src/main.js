@@ -44,6 +44,7 @@ const dom = {
   calibMeta: $('#calibMeta'),
   calibStart: $('#calibStart'),
   calibExport: $('#calibExport'),
+  calibReset: $('#calibReset'),
   calibClose: $('#calibClose'),
   permHelp: $('#permHelp'),
   permClose: $('#permClose'),
@@ -211,8 +212,9 @@ function openCalibration() {
   dom.calibStart.disabled = false;
   dom.calibStart.textContent = '开始校准';
   dom.calibExport.hidden = !gesture?.calibration?.hasData;
+  dom.calibReset.hidden = !gesture?.calibration?.hasData;
   dom.calibMeta.textContent = gesture?.calibration?.hasData
-    ? '已有校准记录，可随时重新校准或导出'
+    ? '已有校准记录，可随时重新校准、导出，或清除后用默认阈值'
     : '';
 }
 
@@ -234,6 +236,7 @@ function startCalibration() {
   dom.calibStart.disabled = true;
   dom.calibStart.textContent = '校准中…';
   dom.calibExport.hidden = true;
+  dom.calibReset.hidden = true;
   dom.calibMeta.textContent = '把手放进画面';
   showToast('校准开始 · 跟着左上角的提示做动作', 2400);
   trackCalibration(run);
@@ -289,7 +292,32 @@ function finishCalibrationUi() {
   dom.calibStart.disabled = false;
   dom.calibStart.textContent = '重新校准';
   dom.calibExport.hidden = false;
+  dom.calibReset.hidden = false;
   showToast('校准完成 · 识别阈值已更新', 3200);
+}
+
+/**
+ * Clearing the calibration is not the same as re-calibrating: it drops the
+ * stored record so the shipped defaults apply again. That matters after the
+ * defaults are retuned from new recordings — a browser that calibrated earlier
+ * would otherwise keep overriding them forever.
+ */
+function resetCalibration() {
+  if (!gesture?.calibration?.hasData) {
+    showToast('这台设备还没有校准记录', 2600);
+    return;
+  }
+  gesture.resetCalibration();
+  calibRun += 1;
+  dom.calibExport.hidden = true;
+  dom.calibReset.hidden = true;
+  dom.calibStart.disabled = false;
+  dom.calibStart.textContent = '开始校准';
+  dom.calibBar.style.width = '0%';
+  dom.calibStep.textContent = '已恢复默认';
+  dom.calibHint.textContent = '校准记录已删除，手势识别用回内置阈值';
+  dom.calibMeta.textContent = '想再个性化，点「开始校准」重新采一次';
+  showToast('已清除校准 · 恢复默认阈值', 3000);
 }
 
 function exportCalibration() {
@@ -422,6 +450,7 @@ function bindEvents() {
   dom.calibStart.addEventListener('click', startCalibration);
   dom.calibClose.addEventListener('click', closeCalibration);
   dom.calibExport.addEventListener('click', exportCalibration);
+  dom.calibReset.addEventListener('click', resetCalibration);
   dom.permClose.addEventListener('click', closePermHelp);
   dom.permOk.addEventListener('click', closePermHelp);
   dom.permHelp.addEventListener('click', (event) => {

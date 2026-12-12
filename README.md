@@ -215,7 +215,7 @@ ndc.y = 1 - 2 * landmark.y;   // 图像 y 向下 → WebGL y 向上
 
 而**捏着的时候**，瞄准点换成拇指尖与食指尖的中点（`pinchNdc`）：捏合的食指是弯的，指尖会随指节摆动，中点在录制数据里抖动只有指尖的约一半（0.029 vs 0.092 NDC）。两者几乎重合（实测同帧偏差 dx 0.003 / dy 0.023 NDC），所以捏合那一刻准星不会跳。
 
-**瞄准放大**（`src/core/aim.js`）：手在画面里的可扫范围只有约 0.72–0.81 NDC（用 `scripts/aim-range.mjs` 从录制数据量出来），而 20 个球铺到屏幕 ±0.72 NDC。1:1 映射只能指到中间几颗，边缘的球要“把手伸出画面”才够得着。所以瞄准点按 `AIM_GAIN = 2.2` 放大：手扫过 0.45 NDC 就能横穿整个云区，越界的部分被夹在画面边缘，不会绕回另一端。
+**瞄准放大**（`src/core/aim.js`）：手在画面里的可扫范围只有约 0.72–0.81 NDC（用 `scripts/aim-range.mjs` 从录制数据量出来），而 20 个球铺到屏幕 ±0.72 NDC。1:1 映射只能指到中间几颗，边缘的球要“把手伸出画面”才够得着。所以瞄准点按 `AIM_GAIN = 2.85` 放大：手扫过 0.26 NDC 就到云的边、0.51 NDC 横穿整个云区（约占你舒适扫幅的 70%，2.2 时要 90%），越界的部分被夹在画面边缘，不会绕回另一端。`rotateSensitivity`（`src/config.js`）同时从 7.6 提到 9.4：同样的手部横移，小球转得更多。
 
 它只作用于**瞄准点**（准星、选球、翻页判定的屏幕坐标）；姿势判定、手部旋转、“分开”判定都仍读原始测量值。照片翻页仍以**手本身**的位移为准，所以放大不会让翻页变神经质。
 
@@ -280,7 +280,8 @@ photo.open = damp(photo.open, photo.openTarget, wall ? 6.5 : 9, dt);
 
 - 用你自己的数据拟合进入/保持阈值、捏合开关阈值、旋转死区，写入 `localStorage`（`noel.gesture.calibration.v2`）并立即生效；
 - 拟合量与判别量一致（张开用最弯指的 `straightMin`、握拳用最直指的 `straightMax`），并取分位数（p25 / p75 / p15）而非中位数，这样即使提前松手也不会把阈值带偏；捏合的触点用“确实捏上的那批帧”的 p90×1.08 拟合（捏得越紧阈值不会越低），食指门限同样只在这些帧里拟合，没捏到就保留默认；
-- 点「导出数据」可下载 `noel-gesture-<时间>.json`（含原始帧样本与拟合结果），数据只在本地，不上传。
+- 点「导出数据」可下载 `noel-gesture-<时间>.json`（含原始帧样本与拟合结果），数据只在本地，不上传；
+- 点「清除校准」删掉这台设备上的记录、回到内置默认阈值（默认值会随新录的数据调整，旧记录会一直盖住它们，所以需要这个出口）。
 
 把导出的 JSON 发回来，就可以据此继续收紧默认阈值。`tools/capture/` 是独立的采集页（`node scripts/capture-server.mjs` 起服务），除了 5 段校准还能只练捏合、只练“分开”，并自动把 JSON 落到 `captures/`。
 
@@ -393,7 +394,7 @@ gestures: { detectIntervalMs: 50, camera: { width: 640, height: 480, frameRate: 
   - 修掉一个隐藏很久的真 bug：`createImageBitmap` 纹理在 WebGL 里 `flipY` 失效，**上传的照片一直是上下颠倒的**（示例图是 canvas 纹理所以看不出），现在统一走 canvas；
   - headless Chromium 中实测约 60–67 fps（1280×800、DPR 1）。
 
-手势分类另有 `scripts/test-hand-metrics.mjs` 的合成手型回归：张开 / 握拳 / 指点 / 捏合 / 分开、5 种旋转、3 种尺度、3 种画面宽高比、校准阈值拟合（含「张开与握拳很接近」的紧手型、「提前松手」的采样习惯、拟合量必须取 `straightMin`/`straightMax`）、三个纯类（平滑、3/5 投票、捏合/分开时窗）、云布局（桌面 + 手机的最外球出画检查、最小间距）、单张照片视图（滑出透明度、边缘不出画、一次捏合只翻一张与阈值下限）、瞄准放大（中心不动、越界夹边、0.45 NDC 手部行程覆盖云区、逆映射可还原），共 112 项断言，运行 `node scripts/test-hand-metrics.mjs` 可复跑。
+手势分类另有 `scripts/test-hand-metrics.mjs` 的合成手型回归：张开 / 握拳 / 指点 / 捏合 / 分开、5 种旋转、3 种尺度、3 种画面宽高比、校准阈值拟合（含「张开与握拳很接近」的紧手型、「提前松手」的采样习惯、拟合量必须取 `straightMin`/`straightMax`）、三个纯类（平滑、3/5 投票、捏合/分开时窗）、云布局（桌面 + 手机的最外球出画检查、最小间距）、单张照片视图（滑出透明度、边缘不出画、一次捏合只翻一张与阈值下限）、瞄准放大（中心不动、越界夹边、0.26 NDC 手部行程就到云边、逆映射可还原），共 112 项断言，运行 `node scripts/test-hand-metrics.mjs` 可复跑。
 
 `scripts/analyze-gestures.mjs` 用同一套纯类回放 `captures/` 里的录制数据并打印上表；`tools/capture/` + `scripts/capture-server.mjs` 是采集真实数据的本地工具（`node scripts/capture-server.mjs` 后打开 `http://127.0.0.1:4180/`，里面有 5 段校准、只练捏合、只练「分开」、`guided.html` 分段录制（捏合 20 秒 → 提示 → 分开 20 秒）、`free.html` 自由录制、以及「手的边界」），样本落在 `captures/`（已加入 `.gitignore`，不随仓库发布）；`scripts/labeled-report.mjs` 复核分段录制的手势分类，`scripts/dataset-audit.mjs` 清理重复/不可用的数据。
 
