@@ -55,8 +55,16 @@ export const DEFAULT_THRESHOLDS = {
   fistEnter: 0.7,
   fistStay: 0.76,
   thumbFree: 0.9, // thumb straighter than this means "not a fist"
-  pinchOn: 0.4,
-  pinchOff: 0.6,
+  // Enter/exit of the pinch latch. Measured on a labelled take (20 s held
+  // pinch, 20 s held spread, 857 frames, `scripts/labeled-report.mjs`): the
+  // held pinch sits at 0.39 (p50) and reaches 0.49 at p95 / 0.60 at its loosest
+  // single frame, while the spread phase never went below 0.90. 0.52 catches
+  // 98.8% of the pinch frames (0.40 caught 55.6% — a slightly less tight pinch
+  // simply never grabbed), and 0.64 still sits 0.04 above the loosest pinch and
+  // 0.26 below the tightest spread, so a held pinch stays latched while the
+  // release opens the tips well past it.
+  pinchOn: 0.52,
+  pinchOff: 0.64,
   pinchIndexMin: 0.7,
   pinchConfirmFrames: 2,
   pinchReleaseFrames: 3,
@@ -266,9 +274,9 @@ export function isPinchContact(features, thresholds = DEFAULT_THRESHOLDS) {
  *   deliberate spread    1.31 .. 1.94   (four practice cycles, reached ~50 ms
  *                                        after the fingers start to open)
  *
- * A plain *release* only has to cross 0.60, so 1.00 sits a full palm width
- * beyond it: letting go of a pinch cannot reach it by accident, an open hand
- * clears it by ~0.75. The index gate mirrors the pinch's, because a fist also
+ * A plain *release* only has to cross 0.64, so 1.00 sits a third of a palm
+ * width beyond it: letting go of a pinch cannot reach it by accident, an open
+ * hand clears it by ~0.75. The index gate mirrors the pinch's, because a fist also
  * throws its tips far apart — it is the *extended index* that says "open",
  * not the distance alone.
  */
