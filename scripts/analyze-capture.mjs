@@ -75,6 +75,40 @@ function replay(samples, thresholds) {
 
 const EXPECTED = { open: 'OPEN', fist: 'FIST' };
 
+function reportPractice(file, data) {
+  const p = data.practice || {};
+  const samples = p.samples || [];
+  console.log(`file        ${path.basename(file)}`);
+  console.log(`kind        pinch-practice  target=${p.target}  frames=${samples.length}  green=${p.greenFrames}`);
+  if (!samples.length) {
+    console.log('no frames recorded');
+    return;
+  }
+  const ratios = samples.map((s) => s.pinch);
+  const dist = stats(ratios);
+  console.log(
+    `pinch ratio min=${round(dist.min)} p05=${round(dist.p05)} p50=${round(dist.p50)} p95=${round(dist.p95)} max=${round(dist.max)}`,
+  );
+  const green = samples.filter((s) => s.green);
+  if (!green.length) {
+    console.log(`no frame reached ${p.target}: the tips never came together`);
+    return;
+  }
+  const index = stats(green.map((s) => s.straight[0]));
+  const others = stats(green.map((s) => (s.straight[1] + s.straight[2] + s.straight[3]) / 3));
+  const reach = stats(green.map((s) => s.pinchReach));
+  console.log(
+    `green frames n=${green.length}  index straight=${round(index.p50)}  other three=${round(others.p50)}  pinchReach=${round(reach.p50)}`,
+  );
+  let best = 0;
+  let run = 0;
+  for (const s of samples) {
+    run = s.green ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  console.log(`longest continuous green run = ${best} frames (~${(best * (data.collector?.detectIntervalMs || 45) / 1000).toFixed(2)} s)`);
+}
+
 async function pickFile(argv) {
   if (argv) return path.resolve(argv);
   const names = (await readdir(CAPTURE_DIR)).filter((n) => n.endsWith('.json')).sort();
@@ -85,6 +119,10 @@ async function pickFile(argv) {
 async function main() {
   const file = await pickFile(process.argv[2]);
   const data = JSON.parse(await readFile(file, 'utf8'));
+  if (data.kind === 'pinch-practice') {
+    reportPractice(file, data);
+    return;
+  }
   const rounds = data.rounds || [];
   const allSamples = rounds.flatMap((r) => r.samples || []);
 

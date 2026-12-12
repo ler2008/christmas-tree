@@ -40,6 +40,7 @@ const els = {
   chips: document.getElementById('chips'),
   frames: document.getElementById('frames'),
   start: document.getElementById('start'),
+  practice: document.getElementById('practice'),
   stop: document.getElementById('stop'),
   done: document.getElementById('done'),
   doneTitle: document.getElementById('doneTitle'),
@@ -241,7 +242,110 @@ function onResult(result, now) {
       landmarks: flat,
     });
     els.frames.textContent = `第 ${session.roundIndex + 1}/${ROUNDS.length} 轮 · 已记录 ${session.cal.samples.length} 帧 · 识别率 ${detectAttempts ? Math.round((detectHits / detectAttempts) * 100) : 0}%`;
+  } else if (practice.active) {
+    pushPractice(now, f, landmarks);
   }
+}
+
+/* --------------------------- pinch practice ------------------------------- */
+
+/*
+ * Neither recording session produced a pinch frame the classifier could use:
+ * the thumb never came near the index tip. So this mode shows the measurement
+ * live — with a green state at the production threshold — which both teaches
+ * the pose and gives us frames labelled by the user's own success.
+ */
+const PRACTICE_TARGET = 0.32; // production DEFAULT_THRESHOLDS.pinchOn
+const PRACTICE_MS = 16000;
+const practice = { active: false, startedAt: 0, samples: [], min: 9 };
+
+function startPractice() {
+  if (!landmarker || !stream) return;
+  if (!audio) {
+    try {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+    } catch {
+      audio = null;
+    }
+  }
+  audio?.resume?.();
+  practice.active = true;
+  practice.startedAt = performance.now();
+  practice.samples = [];
+  practice.min = 9;
+  settle = makeSmoother();
+  els.start.classList.add('hidden');
+  els.practice.classList.add('hidden');
+  els.stop.classList.remove('hidden');
+  els.roundTag.textContent = '捏合练习';
+  els.stepLabel.textContent = '捏合';
+  els.stepHint.textContent = '拇指和食指的指尖贴在一起；数值越小越好，变绿就是判定成功';
+  els.stepHint.classList.add('hidden');
+  els.bar.style.width = '0%';
+  cueRound();
+}
+
+function pushPractice(now, f, landmarks) {
+  const green = f.pinchRatio <= PRACTICE_TARGET;
+  practice.min = Math.min(practice.min, f.pinchRatio);
+  const flat = [];
+  for (const p of landmarks) flat.push(round4(p.x), round4(p.y), round4(p.z || 0));
+  practice.samples.push({
+    t: Math.round(now - practice.startedAt),
+    green,
+    straight: [round3(f.index), round3(f.middle), round3(f.ring), round3(f.pinky)],
+    straightMean: round3(f.straightMean),
+    straightMin: round3(f.straightMin),
+    straightMax: round3(f.straightMax),
+    thumb: round3(f.thumb),
+    thumbReach: round3(f.thumbReach),
+    pinch: round3(f.pinchRatio),
+    pinchReach: round3(f.pinchReach),
+    palm: round4(f.palmWidth),
+    facing: round3(f.facing),
+    palmX: round4(f.palmX),
+    landmarks: flat,
+  });
+  els.stepLabel.textContent = green ? '捏合 ✓ 保持住' : '再捏紧一点';
+  els.statusDot.className = `dot${green ? ' ok' : ''}`;
+  els.countText.textContent = `指尖距离 ${f.pinchRatio.toFixed(2)} × 掌宽 · 目标 ≤ ${PRACTICE_TARGET} · 本次最低 ${practice.min.toFixed(2)} · ${practice.samples.length} 帧`;
+}
+
+function tickPractice(now) {
+  if (!practice.active) return;
+  const elapsed = now - practice.startedAt;
+  els.bar.style.width = `${Math.min(100, (elapsed / PRACTICE_MS) * 100).toFixed(1)}%`;
+  if (elapsed >= PRACTICE_MS) endPractice();
+}
+
+function endPractice() {
+  if (!practice.active) return;
+  practice.active = false;
+  cueDone();
+  const greens = practice.samples.filter((s) => s.green).length;
+  const dataset = {
+    app: 'noel-gesture-dataset',
+    version: 1,
+    kind: 'pinch-practice',
+    createdAt: new Date().toISOString(),
+    userAgent: navigator.userAgent,
+    video: session.video,
+    collector: { detectIntervalMs: DETECT_INTERVAL_MS, emaAlpha: EMA_ALPHA, durationMs: PRACTICE_MS },
+    practice: {
+      target: PRACTICE_TARGET,
+      frames: practice.samples.length,
+      greenFrames: greens,
+      min: round3(practice.min),
+      samples: practice.samples,
+    },
+  };
+  els.roundTag.textContent = '练习结束';
+  els.stepLabel.textContent = greens ? '捏合已达成' : '没到阈值';
+  els.stepHint.classList.remove('hidden');
+  els.stepHint.textContent = greens
+    ? `${greens} 帧达到 ${PRACTICE_TARGET}，最低 ${practice.min.toFixed(2)}`
+    : `最低只到 ${practice.min.toFixed(2)}，把拇指和食指指尖真的贴在一起再试`;
+  save(dataset);
 }
 
 /* ------------------------------ phases ------------------------------------ */
@@ -367,7 +471,7 @@ function finishSession() {
 }
 
 async function save(dataset) {
-  const frames = dataset.collector.frames;
+  const frames = dataset.collector?.frames ?? dataset.practice?.frames ?? 0;
   try {
     const res = await fetch('/__capture', {
       method: 'POST',
@@ -376,7 +480,7 @@ async function save(dataset) {
     });
     const info = await res.json();
     if (!info.ok) throw new Error(info.error || 'save failed');
-    showDone(`3 轮 · 共 ${frames} 帧已写入服务器`, info.file);
+    showDone(describe(dataset, frames), info.file);
   } catch (error) {
     console.warn('auto-save failed:', error);
     const json = JSON.stringify(dataset);
@@ -384,6 +488,13 @@ async function save(dataset) {
     pendingDownload = url;
     showDone('自动保存失败，请点下面的按钮下载', String(error?.message || error), true);
   }
+}
+
+function describe(dataset, frames) {
+  if (dataset.kind === 'pinch-practice') {
+    return `捏合练习 · 共 ${frames} 帧，其中 ${dataset.practice.greenFrames} 帧达标`;
+  }
+  return `${dataset.rounds?.length || 0} 轮 · 共 ${frames} 帧已写入服务器`;
 }
 
 function showDone(title, path, needsDownload = false) {
@@ -400,6 +511,10 @@ function showDone(title, path, needsDownload = false) {
 }
 
 function stopEarly() {
+  if (practice.active) {
+    endPractice();
+    return;
+  }
   if (!session.active) return;
   if (session.phase === 'steps' && session.cal?.samples?.length) {
     session.cal.active = false;
@@ -521,6 +636,7 @@ function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
   tickPhases(now);
+  tickPractice(now);
   if (!landmarker || !els.video.videoWidth || els.video.readyState < 2) return;
   if (now - lastDetect < DETECT_INTERVAL_MS) return;
   if (els.video.currentTime === lastVideoTime) return;
@@ -571,11 +687,13 @@ async function boot() {
   els.stepLabel.textContent = '可以开始了';
   els.stepHint.textContent = '共 3 轮 × 5 个动作，每个动作先有 1.5 秒准备停顿，约 100 秒';
   els.start.disabled = false;
+  els.practice.disabled = false;
   running = true;
   requestAnimationFrame(loop);
 }
 
 els.start.addEventListener('click', startSession);
+els.practice.addEventListener('click', startPractice);
 els.stop.addEventListener('click', stopEarly);
 window.__collectorStatus = () => ({
   model: Boolean(landmarker),
