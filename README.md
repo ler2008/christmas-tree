@@ -1,4 +1,4 @@
-# NOËL · 粒子光效圣诞树
+﻿# NOËL · 粒子光效圣诞树
 
 > 一棵会呼吸、会发光、也会“看”你的 3D 圣诞树。  
 > 上传照片，让回忆悬浮在粉色星光里；张开手掌把圣诞树打成星尘，握拳让它重新聚拢；散开之后照片球会跟着星尘一起转，捏合选一张，松开手指——照片就展开成一面会转的画廊。
@@ -134,7 +134,7 @@ pnpm build
 │       └── wasm/                 # 本地 tasks-vision WASM
 ├── scripts/
 │   ├── build-web.mjs             # 把 dist/ 打包成单文件 web/index.html
-│   ├── test-hand-metrics.mjs     # 76 项合成手型 + 布局回归
+│   ├── test-hand-metrics.mjs     # 71 项合成手型 + 布局回归
 │   ├── capture-server.mjs        # 本地采集服务（采集页 + MediaPipe 资源）
 │   └── analyze-capture.mjs       # 真实采集数据回放与误差报告
 ├── tools/capture/                # 独立采集页：5 段校准 / 只练捏合 / 只练分开
@@ -368,7 +368,7 @@ gestures: { detectIntervalMs: 50, camera: { width: 640, height: 480, frameRate: 
 - 修掉一个隐藏很久的真 bug：`createImageBitmap` 纹理在 WebGL 里 `flipY` 失效，**上传的照片一直是上下颠倒的**（示例图是 canvas 纹理所以看不出），现在统一走 canvas；
 - headless Chromium 中实测约 60–67 fps（1280×800、DPR 1）。
 
-手势分类另有 `scripts/test-hand-metrics.mjs` 的合成手型回归：张开 / 握拳 / 指点 / 捏合 / 分开、5 种旋转、3 种尺度、3 种画面宽高比、校准阈值拟合（含「张开与握拳很接近」的紧手型、「提前松手」的采样习惯、拟合量必须取 `straightMin`/`straightMax`）、以及云布局的 20 点最小间距与 coverflow 层间距，共 76 项断言，运行 `node scripts/test-hand-metrics.mjs` 可复跑。
+手势分类另有 `scripts/test-hand-metrics.mjs` 的合成手型回归：张开 / 握拳 / 指点 / 捏合 / 分开、5 种旋转、3 种尺度、3 种画面宽高比、校准阈值拟合（含「张开与握拳很接近」的紧手型、「提前松手」的采样习惯、拟合量必须取 `straightMin`/`straightMax`）、以及云布局的 20 点最小间距与 coverflow 层间距，共 71 项断言（含两种视口下的卡片出画检查），运行 `node scripts/test-hand-metrics.mjs` 可复跑。
 
 `tools/capture/` + `scripts/capture-server.mjs` + `scripts/analyze-capture.mjs` 是本轮用于采集真实数据的本地工具（`node scripts/capture-server.mjs` 后打开 `http://127.0.0.1:4180/`，页面里可以只练捏合或只练「分开」），样本落在 `captures/`（已加入 `.gitignore`，不随仓库发布）。
 
