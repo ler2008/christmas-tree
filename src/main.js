@@ -186,7 +186,7 @@ function openCalibration() {
   }
   dom.calibPanel.hidden = false;
   dom.calibStep.textContent = '校准手势';
-  dom.calibHint.textContent = '跟着提示做 5 个动作，约 15 秒；数据只保存在你的浏览器里';
+  dom.calibHint.textContent = '跟着提示做 5 个动作，每个动作前有准备停顿，约 20 秒；数据只保存在你的浏览器里';
   dom.calibBar.style.width = '0%';
   dom.calibStart.disabled = false;
   dom.calibStart.textContent = '开始校准';
@@ -233,8 +233,13 @@ function trackCalibration(run) {
   dom.calibBar.style.width = `${Math.round(overall * 100)}%`;
 
   if (step) {
-    dom.calibStep.textContent = `${step.label} · ${Math.round(cal.progress * 100)}%`;
-    dom.calibHint.textContent = step.hint;
+    if (cal.preparing) {
+      dom.calibStep.textContent = `准备 · ${step.label}`;
+      dom.calibHint.textContent = `${step.hint}（马上开始录音）`;
+    } else {
+      dom.calibStep.textContent = `${step.label} · ${Math.round(cal.progress * 100)}%`;
+      dom.calibHint.textContent = step.hint;
+    }
   }
 
   const lastSample = cal.samples[cal.samples.length - 1];

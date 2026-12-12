@@ -12,9 +12,10 @@ import {
   DEFAULT_THRESHOLDS,
   STATES,
   classifyFrame,
+  isPinchContact,
   measureHand,
 } from '../src/core/hand-metrics.js';
-import { GestureCalibration } from '../src/core/gesture-calibration.js';
+import { CALIBRATION_STEPS, GestureCalibration } from '../src/core/gesture-calibration.js';
 
 const TAU = Math.PI * 2;
 
@@ -346,6 +347,119 @@ check(
   'tight pinch stays ordered',
   tight.thresholds.pinchOn < tight.thresholds.pinchOff,
   `on=${tight.thresholds.pinchOn} off=${tight.thresholds.pinchOff}`,
+);
+
+/* ------------------------------------------------------------------ */
+/*          pinch contact + fits that survive real recording habits     */
+/* ------------------------------------------------------------------ */
+
+console.log('\n— pinch contact —');
+
+// Tip distance is the whole test; the old "pinch must sit in front of the palm"
+// gate measured worse than chance on real data (see isPinchContact).
+const pinchFrame = fakeFeatures({ straight: 0.8, pinch: 0.28, reach: 0.42 });
+const openFrame = fakeFeatures({ straight: 1, pinch: 1.7, reach: 1.5 });
+check('contact at 0.28 counts as a pinch even close to the palm', isPinchContact(pinchFrame));
+check('an open hand is not a pinch', !isPinchContact(openFrame));
+check(
+  'the contact line follows pinchOn',
+  isPinchContact(fakeFeatures({ straight: 0.8, pinch: 0.34 }), { ...DEFAULT_THRESHOLDS, pinchOn: 0.36 }) &&
+    !isPinchContact(fakeFeatures({ straight: 0.8, pinch: 0.34 }), { ...DEFAULT_THRESHOLDS, pinchOn: 0.3 }),
+);
+
+console.log('\n— calibration against real recording habits —');
+
+// People reach the pose fast and let go early: only the first ~30% of a 2.6 s
+// window holds the real pinch. A median over the window says "no pinch at all"
+// (measured: 1.1 on a hand whose real pinch was 0.25), which used to pin the
+// fitted threshold to its ceiling. The fit must stay near the pose value.
+function earlyReleaseSession() {
+  const calibration = new GestureCalibration();
+  calibration.start();
+  const push = (step, features, count) => {
+    for (let i = 0; i < count; i += 1) calibration.push({ id: step }, features);
+  };
+  const rest = fakeFeatures({ straight: 1, pinch: 1.6, reach: 1.4 });
+  push('open', rest, 40);
+  push('fist', fakeFeatures({ straight: 0.5, pinch: 0.3, thumb: 0.2 }), 40);
+  push('pinch', fakeFeatures({ straight: 0.62, pinch: 0.28, reach: 0.6 }), 12);
+  push('pinch', fakeFeatures({ straight: 1, pinch: 1.2, reach: 1.4 }), 28);
+  push('move', rest, 20);
+  push('still', rest, 20);
+  return calibration.finish();
+}
+
+const early = earlyReleaseSession();
+check(
+  'early release does not push pinchOn to the ceiling',
+  early.thresholds.pinchOn < 0.38,
+  `pinchOn=${early.thresholds.pinchOn} pinchLow=${early.stats.pinchLow}`,
+);
+check(
+  'early release still yields a usable pinch line',
+  early.thresholds.pinchOn > 0.28 && early.thresholds.pinchOn < early.thresholds.pinchOff,
+  `on=${early.thresholds.pinchOn} off=${early.thresholds.pinchOff}`,
+);
+
+// The fit must use the statistic the classifier compares: straightMin for OPEN
+// and straightMax for FIST, not their mean.
+const wideHand = {
+  ...fakeFeatures({ straight: 0.9, pinch: 1.5 }),
+  straightMin: 0.9,
+  straightMax: 1,
+  straightMean: 0.95,
+};
+const closedHand = {
+  ...fakeFeatures({ straight: 0.6, pinch: 0.3, thumb: 0.2 }),
+  straightMin: 0.45,
+  straightMax: 0.62,
+  straightMean: 0.54,
+};
+
+function spreadSession() {
+  const calibration = new GestureCalibration();
+  calibration.start();
+  const push = (step, features, count) => {
+    for (let i = 0; i < count; i += 1) calibration.push({ id: step }, features);
+  };
+  push('open', wideHand, 40);
+  push('fist', closedHand, 40);
+  push('pinch', { ...fakeFeatures({ straight: 0.62, pinch: 0.22 }), straightMax: 0.7 }, 20);
+  push('move', wideHand, 20);
+  push('still', wideHand, 20);
+  return calibration.finish();
+}
+
+// Prepare gaps: every step now opens with a pause that must record nothing,
+// otherwise the hand is still moving into the pose when sampling starts.
+{
+  const calibration = new GestureCalibration();
+  calibration.start();
+  const step = CALIBRATION_STEPS[0];
+  calibration.push(step, fakeFeatures({ straight: 1, pinch: 1.5 }));
+  const duringGap = calibration.samples.length;
+  calibration.stepStartedAt -= step.prepareMs + 50;
+  calibration.push(step, fakeFeatures({ straight: 1, pinch: 1.5 }));
+  const afterGap = calibration.samples.length;
+  check('the prepare gap records nothing', duringGap === 0, `samples=${duringGap}`);
+  check('sampling starts once the gap ends', afterGap === 1, `samples=${afterGap}`);
+}
+
+const spread = spreadSession();check(
+  'open threshold is derived from straightMin',
+  Math.abs(spread.thresholds.openEnter - 0.87) < 0.02,
+  `openEnter=${spread.thresholds.openEnter} (straightMin 0.9)`,
+);
+check(
+  'fist threshold is derived from straightMax',
+  Math.abs(spread.thresholds.fistEnter - 0.66) < 0.02,
+  `fistEnter=${spread.thresholds.fistEnter} (straightMax 0.62)`,
+);
+check(
+  'a spread hand still classifies both ways',
+  classifyFrame(wideHand, STATES.NONE, spread.thresholds).state === STATES.OPEN &&
+    classifyFrame(closedHand, STATES.NONE, spread.thresholds).state === STATES.FIST,
+  `openEnter=${spread.thresholds.openEnter} fistEnter=${spread.thresholds.fistEnter}`,
 );
 
 function round(value) {

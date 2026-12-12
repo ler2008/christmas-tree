@@ -5,6 +5,7 @@ import {
   OneEuroFilter,
   STATES,
   classifyFrame,
+  isPinchContact,
   measureHand,
 } from './hand-metrics.js';
 import { CALIBRATION_STEPS, GestureCalibration, downloadCalibration } from './gesture-calibration.js';
@@ -513,16 +514,16 @@ export class GestureController {
   }
 
   /**
-   * Pinch is latched with confirm/release frame counts and a reach test: a fist
-   * also brings thumb and index tips together, but it collapses them onto the
-   * palm, whereas a real pinch is held out in front of the hand.
+   * Pinch is latched with confirm/release frame counts so a one-frame glitch
+   * cannot open a photo. Contact itself is decided by tip distance only; the
+   * "pinch point in front of the palm" test that used to live here measured
+   * worse than chance on real data (see isPinchContact).
    */
   updatePinch(features, now) {
     const thresholds = this.thresholds;
-    const reachOk = features.pinchReach > 0.6;
 
     if (!this.pinchLatched) {
-      const wantsPinch = features.pinchRatio <= thresholds.pinchOn && reachOk;
+      const wantsPinch = isPinchContact(features, thresholds);
       this.pinchFrames = wantsPinch ? this.pinchFrames + 1 : 0;
       if (this.pinchFrames >= thresholds.pinchConfirmFrames) {
         this.pinchLatched = true;
@@ -536,7 +537,7 @@ export class GestureController {
         });
       }
     } else {
-      const wantsRelease = features.pinchRatio >= thresholds.pinchOff || !reachOk;
+      const wantsRelease = features.pinchRatio >= thresholds.pinchOff;
       this.pinchReleaseFrames = wantsRelease ? this.pinchReleaseFrames + 1 : 0;
       if (this.pinchReleaseFrames >= thresholds.pinchReleaseFrames) {
         this.pinchLatched = false;

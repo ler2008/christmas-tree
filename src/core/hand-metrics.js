@@ -196,6 +196,27 @@ export function measureHand(landmarks, { aspect = 4 / 3 } = {}) {
 }
 
 /**
+ * Pinch contact test: thumb tip and index tip close together. The ratio is
+ * already normalised by palm width, so it is independent of distance and hand
+ * size.
+ *
+ * There used to be a second condition here ("the pinch point must sit in front
+ * of the palm, not collapsed onto it"). A 851-frame webcam session with a real
+ * hand showed that gate separated nothing in the intended direction: at a 0.6
+ * cut it rejected 29% of genuine pinches while letting 83% of fist frames
+ * through, because a fist's thumb and index tips also end up in front of the
+ * palm. Frequency of "looks like a pinch" by gate level, measured:
+ *   reach > 0.6  -> real pinch 71%, fist 83%
+ *   reach > 0.7  -> real pinch 38%, fist 68%
+ * So contact is decided by tip distance alone; keeping a fist from opening a
+ * photo card is the gallery hit test's job (a grab only fires over a bauble).
+ */
+export function isPinchContact(features, thresholds = DEFAULT_THRESHOLDS) {
+  if (!features || !Number.isFinite(features.pinchRatio)) return false;
+  return features.pinchRatio <= thresholds.pinchOn;
+}
+
+/**
  * Classify a single frame with enter/stay hysteresis.
  * Returns the candidate state plus a 0..1 confidence for the UI.
  */

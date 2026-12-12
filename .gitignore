@@ -35,3 +35,7 @@ shots/
 # Local motion reference supplied by the user
 /动效.mp4
 
+
+# Personal gesture captures (hand data stays local)
+captures/
+

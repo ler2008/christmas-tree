@@ -13,11 +13,11 @@ import { DEFAULT_THRESHOLDS } from './hand-metrics.js';
 const STORAGE_KEY = 'noel.gesture.calibration.v1';
 
 export const CALIBRATION_STEPS = [
-  { id: 'open', label: '张开手掌', hint: '五指自然张开，掌心朝镜头', durationMs: 2600 },
-  { id: 'fist', label: '握拳', hint: '轻轻握拳，拇指收进掌心', durationMs: 2600 },
-  { id: 'pinch', label: '捏合', hint: '拇指与食指指尖捏在一起', durationMs: 2600 },
-  { id: 'move', label: '左右移动', hint: '掌心张开，慢慢左右移动', durationMs: 3600 },
-  { id: 'still', label: '保持不动', hint: '手停住，不要晃动', durationMs: 2200 },
+  { id: 'open', label: '张开手掌', hint: '五指自然张开，掌心朝镜头', prepareMs: 1400, durationMs: 2600 },
+  { id: 'fist', label: '握拳', hint: '轻轻握拳，拇指收进掌心', prepareMs: 1400, durationMs: 2600 },
+  { id: 'pinch', label: '捏合', hint: '拇指与食指指尖捏在一起', prepareMs: 1400, durationMs: 2600 },
+  { id: 'move', label: '左右移动', hint: '掌心张开，慢慢左右移动', prepareMs: 1400, durationMs: 3600 },
+  { id: 'still', label: '保持不动', hint: '手停住，不要晃动', prepareMs: 1400, durationMs: 2200 },
 ];
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -62,10 +62,23 @@ export class GestureCalibration {
     return CALIBRATION_STEPS.length;
   }
 
+  /**
+   * Each step opens with a short prepare gap that records nothing. A real
+   * recording showed why: sampling from the moment the label appears captures
+   * the hand still moving into the pose (and already leaving it), which pulled
+   * the fitted pinch threshold to its clamp ceiling.
+   */
+  get preparing() {
+    const step = this.currentStep;
+    if (!this.active || !step) return false;
+    return performance.now() - this.stepStartedAt < (step.prepareMs || 0);
+  }
+
   get progress() {
     const step = this.currentStep;
     if (!step) return 1;
-    return clamp((performance.now() - this.stepStartedAt) / step.durationMs, 0, 1);
+    const elapsed = performance.now() - this.stepStartedAt - (step.prepareMs || 0);
+    return clamp(elapsed / step.durationMs, 0, 1);
   }
 
   setVideoSize(width, height) {
@@ -97,7 +110,7 @@ export class GestureCalibration {
       this.active = false;
       return null;
     }
-    if (now - this.stepStartedAt >= step.durationMs) {
+    if (now - this.stepStartedAt >= (step.prepareMs || 0) + step.durationMs) {
       this.stepIndex += 1;
       this.stepStartedAt = now;
       if (!this.currentStep) {
@@ -111,6 +124,7 @@ export class GestureCalibration {
   /** One detection frame. Values are the stable, smoothed features. */
   push(step, features, extra = {}) {
     if (!this.active || !features) return;
+    if (step.prepareMs && performance.now() - this.stepStartedAt < step.prepareMs) return;
     const sample = {
       step: step.id,
       at: Math.round(performance.now()),
@@ -121,6 +135,10 @@ export class GestureCalibration {
         round(features.fingers.pinky.straight),
       ],
       straightMean: round(features.straightMean),
+      // The classifier tests straightMin for OPEN and straightMax for FIST, so
+      // the fit has to see exactly those two numbers.
+      straightMin: round(features.straightMin),
+      straightMax: round(features.straightMax),
       thumb: round(features.thumb.straight),
       pinch: round(features.pinchRatio),
       palm: round(features.palmWidth, 4),
@@ -141,16 +159,27 @@ export class GestureCalibration {
     const moveSamples = byStep('move');
     const stillSamples = byStep('still');
 
-    const openMeans = openSamples.map((s) => s.straightMean).sort((a, b) => a - b);
-    const fistMeans = fistSamples.map((s) => s.straightMean).sort((a, b) => a - b);
+    // Fit the exact quantity each state is tested on (straightMin for OPEN,
+    // straightMax for FIST) and take a percentile inside the pose instead of
+    // the median: on real recordings people reach the pose quickly and release
+    // early, so the middle of a 2.6 s window is often already back to rest. A
+    // measured session had the pinch at 0.25 for the first 900 ms and 1.1 for
+    // the rest, which the median read as "no pinch at all".
+    const openBases = openSamples
+      .map((s) => (Number.isFinite(s.straightMin) ? s.straightMin : s.straightMean))
+      .sort((a, b) => a - b);
+    const fistBases = fistSamples
+      .map((s) => (Number.isFinite(s.straightMax) ? s.straightMax : s.straightMean))
+      .sort((a, b) => a - b);
     const pinchRatios = pinchSamples.map((s) => s.pinch).sort((a, b) => a - b);
     const openRatios = openSamples.map((s) => s.pinch).sort((a, b) => a - b);
 
-    const openMean = median(openMeans);
-    const fistMean = median(fistMeans);
+    const openBase = percentile(openBases, 0.25);
+    const fistBase = percentile(fistBases, 0.75);
+    const pinchLow = percentile(pinchRatios, 0.15);
 
-    let openEnter = clamp(openMean - 0.04, 0.72, 0.93);
-    let fistEnter = clamp(fistMean + 0.05, 0.42, 0.8);
+    let openEnter = clamp(openBase - 0.03, 0.74, 0.93);
+    let fistEnter = clamp(fistBase + 0.04, 0.42, 0.8);
     // The stay lines sit 0.05 inside each enter line, so the two states need at
     // least 0.14 between their enter thresholds or the bands would overlap and a
     // tight fist could stay stuck in OPEN.
@@ -160,12 +189,11 @@ export class GestureCalibration {
       fistEnter = Math.max(0.4, openEnter - 0.14);
     }
 
-    const pinchMedian = median(pinchRatios);
     const openRatioLow = percentile(openRatios, 0.1);
     const pinchOn = clamp(
-      Number.isFinite(pinchMedian) && pinchMedian > 0 ? pinchMedian * 1.3 : DEFAULT_THRESHOLDS.pinchOn,
-      0.1,
-      0.34,
+      Number.isFinite(pinchLow) && pinchLow > 0 ? pinchLow * 1.25 : DEFAULT_THRESHOLDS.pinchOn,
+      0.14,
+      0.38,
     );
     const pinchOff = clamp(
       Math.max(pinchOn + 0.1, (openRatioLow || 0.6) * 0.72),
@@ -197,9 +225,12 @@ export class GestureCalibration {
 
     const stats = {
       frames: this.samples.length,
-      openMean: round(openMean),
-      fistMean: round(fistMean),
-      pinchMedian: round(pinchMedian),
+      // Names kept from the first version of the export: openMean is the value
+      // the open threshold was derived from (now a percentile of straightMin).
+      openMean: round(openBase),
+      fistMean: round(fistBase),
+      pinchMedian: round(percentile(pinchRatios, 0.5)),
+      pinchLow: round(pinchLow),
       openRatioLow: round(openRatioLow),
       moveFrames: moveSamples.length,
       stillJitter: round(rotateDeadZone, 4),
