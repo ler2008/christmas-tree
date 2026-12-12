@@ -189,28 +189,35 @@ export class GestureCalibration {
       fistEnter = Math.max(0.4, openEnter - 0.14);
     }
 
+    // A real pinch keeps the index extended while a fist curls it, so both the
+    // contact line and the index gate come from the frames that actually made
+    // contact — and only when there were enough of them. The contact line uses
+    // the *upper* end of the pose (p90) so a natural pinch does not sit on the
+    // threshold and flicker; the index gate uses the lower end (p05). A
+    // recording where the hand never pinched keeps the defaults instead of
+    // fitting a rule out of noise.
+    const contactFrames = pinchSamples.filter((s) => Number.isFinite(s.pinch) && s.pinch <= 0.5);
+    const contactRatios = contactFrames.map((s) => s.pinch).sort((a, b) => a - b);
+    const contactIndex = contactFrames.map((s) => s.straight?.[0]).filter(Number.isFinite).sort((a, b) => a - b);
+    const hasContact = contactRatios.length >= 5;
     const openRatioLow = percentile(openRatios, 0.1);
-    const pinchOn = clamp(
-      Number.isFinite(pinchLow) && pinchLow > 0 ? pinchLow * 1.25 : DEFAULT_THRESHOLDS.pinchOn,
-      0.16,
-      0.44,
-    );
+    const pinchOn = hasContact
+      ? clamp(percentile(contactRatios, 0.9) * 1.08, 0.2, 0.5)
+      : clamp(
+          Number.isFinite(pinchLow) && pinchLow > 0 && pinchLow < 0.9
+            ? pinchLow * 1.25
+            : DEFAULT_THRESHOLDS.pinchOn,
+          0.16,
+          0.44,
+        );
     const pinchOff = clamp(
       Math.max(pinchOn + 0.18, (openRatioLow || 0.6) * 0.72),
       pinchOn + 0.16,
-      0.72,
+      0.62,
     );
-
-    // A real pinch keeps the index extended while a fist curls it, so the gate
-    // comes from the frames that actually made contact — and only if there were
-    // enough of them. A recording where the hand never pinched keeps the
-    // default instead of fitting a rule out of noise.
-    const contactFrames = pinchSamples.filter((s) => Number.isFinite(s.pinch) && s.pinch <= 0.5);
-    const contactIndex = contactFrames.map((s) => s.straight?.[0]).filter(Number.isFinite).sort((a, b) => a - b);
-    const pinchIndexMin =
-      contactIndex.length >= 5
-        ? clamp(percentile(contactIndex, 0.05) - 0.04, 0.55, 0.86)
-        : DEFAULT_THRESHOLDS.pinchIndexMin;
+    const pinchIndexMin = hasContact
+      ? clamp(percentile(contactIndex, 0.05) - 0.04, 0.55, 0.86)
+      : DEFAULT_THRESHOLDS.pinchIndexMin;
 
     // Jitter while the hand is supposed to be still sets the rotation dead zone.
     const stillJitter = [];
