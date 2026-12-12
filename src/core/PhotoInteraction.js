@@ -1315,7 +1315,11 @@ export class PhotoInteraction {
     // The residual angle between slots is folded into `delta` so the carousel
     // slides continuously instead of stepping.
     const delta = ringDelta(index, this.carouselIndex, count) + this.wallAngle / WALL.step;
-    const pose = wallPose(delta, { radius: WALL.radius, height: WALL.height });
+    const pose = wallPose(delta, {
+      radius: WALL.radius,
+      height: WALL.height,
+      compact: this.isMobile,
+    });
     return {
       // The wall is centred on the viewer, not on the tree axis: on desktop the
       // tree itself sits right of centre to leave room for the title.

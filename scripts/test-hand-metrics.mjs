@@ -595,6 +595,59 @@ check(
 check('cards beyond the arc are hidden', !edgeCard.visible);
 check('ringDelta takes the short way round', ringDelta(19, 0, 20) === -1 && ringDelta(1, 0, 20) === 1);
 
+/*
+ * Framing: a visible card must not hang off the screen. Both layouts are
+ * projected with the real camera numbers from scene.js (fov, distance, wall
+ * depth) and every corner has to land inside NDC [-1, 1].
+ */
+const CARD = { width: 3.02, height: 2.6, scale: 1.15 };
+function projectCard(pose, { aspect, fovDeg, distance, cameraY, wallY }) {
+  const scale = CARD.scale * pose.scale;
+  const halfW = (CARD.width * scale) / 2;
+  const halfH = (CARD.height * scale) / 2;
+  const depth = distance - pose.z;
+  const tan = Math.tan((fovDeg * Math.PI) / 360);
+  const corners = [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ].map(([sx, sy]) => ({
+    x: (pose.x + sx * halfW) / (depth * tan * aspect),
+    y: (pose.y - cameraY + sy * halfH) / (depth * tan),
+  }));
+  return {
+    minX: Math.min(...corners.map((c) => c.x)),
+    maxX: Math.max(...corners.map((c) => c.x)),
+    minY: Math.min(...corners.map((c) => c.y)),
+    maxY: Math.max(...corners.map((c) => c.y)),
+  };
+}
+
+for (const view of [
+  { name: 'desktop 1280x800', aspect: 1.6, fovDeg: 42, distance: 18.2, cameraY: 2.15, compact: false },
+  { name: 'phone 390x844', aspect: 390 / 844, fovDeg: 44, distance: 22.2, cameraY: 2.0, compact: true },
+]) {
+  let worst = 0;
+  let worstAt = '';
+  for (let delta = -2; delta <= 2; delta += 0.25) {
+    const pose = wallPose(delta, { compact: view.compact });
+    if (!pose.visible) continue;
+    const box = projectCard(pose, view);
+    const overflow = Math.max(Math.abs(box.minX), Math.abs(box.maxX), Math.abs(box.minY), Math.abs(box.maxY));
+    if (overflow > worst) {
+      worst = overflow;
+      worstAt = `delta=${delta.toFixed(2)}`;
+    }
+  }
+  check(
+    `visible cards stay on screen — ${view.name}`,
+    worst <= 1.0,
+    `worst edge at ${round(worst)} NDC (${worstAt})`,
+  );
+  console.log(`      ${view.name}: widest card edge = ${round(worst)} NDC`);
+}
+
 function round(value) {
   return Math.round(value * 100) / 100;
 }

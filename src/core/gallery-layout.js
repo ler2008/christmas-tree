@@ -47,12 +47,21 @@ export function cloudAnchors(
 }
 
 // Cover-flow layers, measured from the front card outward. The last one exists
-// only so the fade has somewhere to go.
-const WALL_LAYERS = [
+// only so the fade has somewhere to go. The compact table is for phones: the
+// vertical field of view is the same but the frame is only ~5 units wide at the
+// wall's depth, so the side cards have to hug the centre card.
+const WALL_LAYERS_WIDE = [
   { x: 0, z: 0, scale: 1.3, present: 1 },
   { x: 2.95, z: -1.35, scale: 0.64, present: 0.92 },
   { x: 5.05, z: -2.7, scale: 0.46, present: 0.62 },
   { x: 6.5, z: -3.6, scale: 0.34, present: 0 },
+];
+
+const WALL_LAYERS_COMPACT = [
+  { x: 0, z: 0, scale: 1.02, present: 1 },
+  { x: 1.62, z: -0.9, scale: 0.42, present: 0.78 },
+  { x: 2.3, z: -1.7, scale: 0.26, present: 0.34 },
+  { x: 2.9, z: -2.2, scale: 0.2, present: 0 },
 ];
 
 /**
@@ -61,12 +70,13 @@ const WALL_LAYERS = [
  * interpolate, which is what makes the carousel slide instead of jump.
  * Returns a position relative to the tree axis.
  */
-export function wallPose(delta, { radius = 7.4, height = 1.9 } = {}) {
+export function wallPose(delta, { radius = 7.4, height = 1.9, compact = false } = {}) {
+  const layers = compact ? WALL_LAYERS_COMPACT : WALL_LAYERS_WIDE;
   const distance = Math.abs(delta);
   const side = delta < 0 ? -1 : 1;
-  const layer = Math.min(WALL_LAYERS.length - 2, Math.floor(distance));
-  const from = WALL_LAYERS[layer];
-  const to = WALL_LAYERS[layer + 1];
+  const layer = Math.min(layers.length - 2, Math.floor(distance));
+  const from = layers[layer];
+  const to = layers[layer + 1];
   const t = Math.min(1, distance - layer);
 
   const mix = (a, b) => a + (b - a) * t;
