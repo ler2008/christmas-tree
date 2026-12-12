@@ -122,10 +122,15 @@ async function handleCapture(req, res) {
       (parsed.rounds || []).reduce((sum, r) => sum + (r.record?.samples?.length || 0), 0) +
       (parsed.free?.frames || 0) +
       (parsed.practice?.frames || 0) +
-      (parsed.spread?.frames || 0);
+      (parsed.spread?.frames || 0) +
+      (parsed.labeled?.frames || 0) +
+      (parsed.aim?.samples?.length || 0);
     console.log(
       `SAVED ${name} bytes=${body.length} kind=${parsed.kind || 'calibration'} frames=${frames}` +
-        (parsed.free?.markers ? ` markers=${parsed.free.markers.length}` : ''),
+        (parsed.free?.markers ? ` markers=${parsed.free.markers.length}` : '') +
+        (parsed.labeled?.phases
+          ? ` phases=${parsed.labeled.phases.map((p) => `${p.label}:${p.frames}`).join(',')}`
+          : ''),
     );
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, file: name, bytes: body.length, frames }));

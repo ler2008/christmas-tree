@@ -268,7 +268,7 @@ function onResult(result, now) {
     pinch: round3(features.pinchRatio),
     straightMean: round3(features.straightMean),
     straightMin: round3(features.straightMin),
-    thumb: round3(features.thumb),
+    thumb: round3(features.thumb.straight),
     palm: round4(features.palmWidth),
     palmX: round4(features.palmX),
     facing: round3(features.facing),

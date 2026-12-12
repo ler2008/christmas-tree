@@ -527,9 +527,9 @@ function endSpread() {
  */
 const AIM_LEAD_MS = 3000;
 const AIM_PHASES = [
-  { id: 'x-open', ms: 8000, label: '张开手掌 · 左右扫', hint: '手张开，慢慢从画面最左扫到最右，来回两三次' },
-  { id: 'x-pinch', ms: 8000, label: '捏住 · 左右扫', hint: '保持拇指食指捏住，慢慢左右扫，来回两三次' },
-  { id: 'y-pinch', ms: 8000, label: '捏住 · 上下扫', hint: '保持捏住，慢慢上下扫，来回两三次' },
+  { id: 'x-open', ms: 8000, label: '张开手掌 · 推到最左/最右', hint: '手张开，慢慢推到画面最左边缘，再推到最右边缘，来回两次' },
+  { id: 'x-pinch', ms: 8000, label: '捏住 · 推到最左/最右', hint: '保持捏住，慢慢推到最左边缘再推到最右边缘，来回两次' },
+  { id: 'y-pinch', ms: 8000, label: '捏住 · 推到最上/最下', hint: '保持捏住，慢慢推到画面最上方再推到最下方，来回两次' },
   { id: 'hold', ms: 3000, label: '捏住 · 停在中间', hint: '停在画面正中间停住，不要晃动' },
 ];
 const AIM_TOTAL_MS = AIM_PHASES.reduce((sum, phase) => sum + phase.ms, 0);
@@ -648,9 +648,18 @@ function endAimRange() {
   const gainY = Math.min(4, Math.max(1, AIM_TARGET_Y / reachY));
   const gain = Math.min(4, Math.max(1, (gainX + gainY) / 2));
 
+  // The literal edge of where the hand got to, next to the robust p05..p95
+  // sweep the gain rests on, so a take that only pushed half way is visible.
+  const edge = (values) => ({
+    min: round3(percentiles(values, 0.02)),
+    max: round3(percentiles(values, 0.98)),
+  });
+  const boundary = { x: edge(xPinch.length ? xPinch : xOpen), y: edge(yPinch) };
+
   const summary = {
     origin: { x: round3(originX), y: round3(originY) },
     reach: { x: round3(reachX), y: round3(reachY) },
+    boundary,
     openReachX: round3(reach(xOpen, percentiles(xOpen, 0.5))),
     suggested: { gainX: round3(gainX), gainY: round3(gainY), gain: round3(gain) },
     frames: aimRange.samples.length,
@@ -672,11 +681,13 @@ function endAimRange() {
     aim: { ...summary, samples: aimRange.samples },
   };
 
-  els.roundTag.textContent = '瞄准范围已记录';
+  els.roundTag.textContent = '手的边界已记录';
   els.stepLabel.textContent = `放大倍数 ≈ ${gain.toFixed(2)}`;
   els.stepHint.classList.remove('hidden');
   els.stepHint.textContent =
-    `横向扫幅 ${reachX.toFixed(2)} NDC · 纵向 ${reachY.toFixed(2)} · 掌心位 ${originX.toFixed(2)}, ${originY.toFixed(2)}`;
+    `手能到的边界 x ${boundary.x.min.toFixed(2)}…${boundary.x.max.toFixed(2)} · ` +
+    `y ${boundary.y.min.toFixed(2)}…${boundary.y.max.toFixed(2)} · ` +
+    `扫幅 ${reachX.toFixed(2)} / ${reachY.toFixed(2)} · 掌心位 ${originX.toFixed(2)}, ${originY.toFixed(2)}`;
   save(dataset);
 }
 

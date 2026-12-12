@@ -138,7 +138,7 @@ pnpm build
 │   ├── test-hand-metrics.mjs     # 103 项合成手型 + 判定管线 + 布局回归
 │   ├── capture-server.mjs        # 本地采集服务（采集页 + MediaPipe 资源）
 │   └── analyze-gestures.mjs      # 用同一套纯类回放真实采集数据，打印准确率/延迟
-├── tools/capture/                # 独立采集页：5 段校准 / 只练捏合 / 只练分开 / 自由录制
+├── tools/capture/                # 独立采集页：5 段校准 / 只练捏合 / 只练分开 / 分段录制 / 自由录制 / 手的边界
 ├── docs/                         # 预览图
 └── vite.config.js
 ```
@@ -284,9 +284,14 @@ photo.open = damp(photo.open, photo.openTarget, wall ? 6.5 : 9, dt);
 
 把导出的 JSON 发回来，就可以据此继续收紧默认阈值。`tools/capture/` 是独立的采集页（`node scripts/capture-server.mjs` 起服务），除了 5 段校准还能只练捏合、只练“分开”，并自动把 JSON 落到 `captures/`。
 
-需要**重新采捏合与“分开”**时用 `tools/capture/free.html`（采集页右上角「自由录制 ⇢」）：没有固定节拍，按「开始录制」后照平常那样连续做动作，屏幕中央是录制计时，每换一个动作按一下**空格**打标记（`m1`、`m2`…），停止时整段（含原始 21 点 landmarks 与时间戳）自动存成 `kind: "free-session"` 的 JSON。这样“什么手势、多长时间、机器判成什么动作”可以由做动作的人自己按时间口述，再离线回放核对（`node scripts/analyze-gestures.mjs --timeline` 逐秒打印机器读数）。
+需要**重新采捏合与“分开”**时用 `tools/capture/guided.html`（采集页「分段录制（捏合→分开）⇢」）：节拍由页面控制，先录 20 秒「捏合」（大拇指和食指合上，期间手怎么小幅动都算捏合），到点后弹出提示「✓ 捏合够了 → 现在把大拇指和食指分开」，3 秒缓冲（不记帧）后自动开始录 20 秒「分开」，结束后整段存成 `kind: "labeled-session"`，每帧都带自己那一段的标签（`pinch` / `spread`）。这样标签来自录制时的分段，而不是事后按时间猜。
 
-**瞄准放大**要单独的扫幅数据：采集页的「测瞄准范围」（或 `http://127.0.0.1:4180/?aim=1` 自动开始）会让你张开手掌左右扫、捏住左右扫、捏住上下扫、最后捏住停在中间，共约 32 秒；它会算出你手的可扫范围、掌心位置和建议的放大倍数，存成 `kind: "aim-range"`，`scripts/aim-range.mjs` 读这份数据复核。
+- `node scripts/labeled-report.mjs` 读最新的这份数据：打印两类捏合比分布、两类的空档、单阈值最佳点（以及生产阈值 0.40 的进入 / 0.60 的退出各自能覆盖多少帧），最后用生产管线（`MetricSmoother` + `PinchTracker`）回放，给出「捏住帧判对 %」和「分开帧判对 %」。加 `--timeline` 可以逐秒对照。
+- 还有 `free.html` 自由录制（每换一个动作按空格打点，`analyze-gestures.mjs --timeline` 逐秒回放），适合第一次摸不清节拍时用。
+
+**手的边界**是另一份数据（用来定准星放大倍数）：采集页的「手的边界」（或 `http://127.0.0.1:4180/?aim=1` 自动开始）会让你张开手掌推到最左/最右、捏住推到最左/最右、捏住推到最上/最下、最后捏住停在中间，共约 32 秒；它会算出你手能到的边界（p02–p98）、稳健扫幅（p05–p95）、掌心位置和建议的放大倍数，存成 `kind: "aim-range"`，`scripts/aim-range.mjs` 读这份数据复核。
+
+`captures/` 攒多了以后，`node scripts/dataset-audit.mjs` 会把每份数据列出来并给判定（留下 / 备用 / 移出：合成数据、看不到手、帧太少、与别的文件重复），`--apply` 把「移出」的挪到 `captures/_unused/`，`--purge` 再彻底删除。
 
 ### 4. 帧率无关的动画
 
@@ -389,7 +394,7 @@ gestures: { detectIntervalMs: 50, camera: { width: 640, height: 480, frameRate: 
 
 手势分类另有 `scripts/test-hand-metrics.mjs` 的合成手型回归：张开 / 握拳 / 指点 / 捏合 / 分开、5 种旋转、3 种尺度、3 种画面宽高比、校准阈值拟合（含「张开与握拳很接近」的紧手型、「提前松手」的采样习惯、拟合量必须取 `straightMin`/`straightMax`）、三个纯类（平滑、3/5 投票、捏合/分开时窗）、云布局（桌面 + 手机的最外球出画检查、最小间距）、单张照片视图（滑出透明度、边缘不出画、一次捏合只翻一张与阈值下限）、瞄准放大（中心不动、越界夹边、0.45 NDC 手部行程覆盖云区、逆映射可还原），共 112 项断言，运行 `node scripts/test-hand-metrics.mjs` 可复跑。
 
-`scripts/analyze-gestures.mjs` 用同一套纯类回放 `captures/` 里的录制数据并打印上表；`tools/capture/` + `scripts/capture-server.mjs` 是本轮用于采集真实数据的本地工具（`node scripts/capture-server.mjs` 后打开 `http://127.0.0.1:4180/`，页面里可以只练捏合、只练「分开」，或进入 `free.html` 自由录制），样本落在 `captures/`（已加入 `.gitignore`，不随仓库发布）。
+`scripts/analyze-gestures.mjs` 用同一套纯类回放 `captures/` 里的录制数据并打印上表；`tools/capture/` + `scripts/capture-server.mjs` 是采集真实数据的本地工具（`node scripts/capture-server.mjs` 后打开 `http://127.0.0.1:4180/`，里面有 5 段校准、只练捏合、只练「分开」、`guided.html` 分段录制（捏合 20 秒 → 提示 → 分开 20 秒）、`free.html` 自由录制、以及「手的边界」），样本落在 `captures/`（已加入 `.gitignore`，不随仓库发布）；`scripts/labeled-report.mjs` 复核分段录制的手势分类，`scripts/dataset-audit.mjs` 清理重复/不可用的数据。
 
 仍建议你本人在真实设备上确认：
 

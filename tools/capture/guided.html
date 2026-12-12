@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>分段录制 · ① 捏合 → ② 分开</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #f6ecdd;
+        --dim: #b6a48c;
+        --gold: #e8b96a;
+        --ok: #7ee0a6;
+        --warn: #ffb454;
+        --bad: #ff7b7b;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: #0a0806; color: var(--ink); }
+      body { font-family: "Manrope", "Microsoft YaHei", system-ui, sans-serif; }
+      #app { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+      #cam {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        object-fit: cover; transform: scaleX(-1); opacity: 0.5;
+      }
+      #overlay {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        object-fit: cover; transform: scaleX(-1); pointer-events: none;
+      }
+      .hud {
+        position: absolute; inset: 0; display: flex; flex-direction: column;
+        justify-content: space-between; padding: 22px 26px 20px; pointer-events: none;
+        background: radial-gradient(120% 90% at 50% 0%, rgba(10, 8, 6, 0.1), rgba(10, 8, 6, 0.86));
+      }
+      .top { display: flex; align-items: center; gap: 14px; font-size: 14px; letter-spacing: 0.04em; }
+      .tag {
+        padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(232, 185, 106, 0.4);
+        color: var(--gold); font-size: 12.5px; white-space: nowrap;
+      }
+      .tag.rec { border-color: rgba(255, 123, 123, 0.6); color: var(--bad); }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 12px currentColor; }
+      .dot.ok { background: var(--ok); }
+      .dot.bad { background: var(--bad); }
+      .spacer { flex: 1; }
+      .steps { display: flex; gap: 8px; font-size: 12.5px; color: var(--dim); }
+      .steps span { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.12); }
+      .steps span.now { color: var(--gold); border-color: rgba(232, 185, 106, 0.6); background: rgba(232, 185, 106, 0.12); }
+      .steps span.past { color: var(--ok); border-color: rgba(126, 224, 166, 0.35); }
+      .mid { text-align: center; margin: auto 0; }
+      .phase {
+        font-size: clamp(42px, 7.4vw, 84px); font-weight: 600; letter-spacing: 0.08em; line-height: 1.05;
+      }
+      .phase.pinch { color: #ffd18a; }
+      .phase.spread { color: #9fe8ff; }
+      .ask { margin-top: 14px; color: var(--ink); font-size: clamp(16px, 2vw, 23px); letter-spacing: 0.04em; }
+      .full { margin-top: 8px; color: var(--dim); font-size: clamp(12.5px, 1.4vw, 15px); line-height: 1.6; }
+      .clock {
+        margin-top: 18px; display: flex; align-items: baseline; justify-content: center; gap: 10px;
+        font-variant-numeric: tabular-nums;
+      }
+      .clock b { font-size: clamp(46px, 6vw, 74px); font-weight: 600; letter-spacing: 0.02em; }
+      .clock small { color: var(--dim); font-size: 14px; letter-spacing: 0.06em; }
+      .chips { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 16px; }
+      .chip {
+        font-size: 12.5px; letter-spacing: 0.03em; padding: 6px 11px; border-radius: 8px;
+        background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.1); color: var(--dim);
+        font-variant-numeric: tabular-nums;
+      }
+      .chip b { color: var(--ink); font-weight: 600; }
+      .chip.on { border-color: rgba(126, 224, 166, 0.55); color: var(--ok); }
+      .chip.off { border-color: rgba(255, 180, 84, 0.5); color: var(--warn); }
+      .bar {
+        margin: 18px auto 0; width: min(560px, 76vw); height: 4px; border-radius: 4px;
+        background: rgba(255, 255, 255, 0.13); overflow: hidden;
+      }
+      .bar > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #c98a2e, #ffd996); }
+      .bottom { display: flex; align-items: center; justify-content: space-between; gap: 16px; pointer-events: auto; }
+      .frames { font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+      button {
+        font: inherit; font-size: 15px; padding: 11px 26px; border-radius: 999px; cursor: pointer;
+        border: 1px solid rgba(232, 185, 106, 0.55); background: rgba(232, 185, 106, 0.14); color: var(--gold);
+        transition: background 140ms ease, transform 140ms ease;
+      }
+      button:hover { background: rgba(232, 185, 106, 0.26); transform: translateY(-1px); }
+      button:disabled { opacity: 0.45; cursor: default; transform: none; }
+      a.linkbtn {
+        display: inline-block; text-decoration: none; font: inherit; font-size: 15px; padding: 12px 26px;
+        border-radius: 999px; border: 1px solid rgba(126, 224, 166, 0.55); color: var(--ok);
+        background: rgba(126, 224, 166, 0.1);
+      }
+      a.linkbtn:hover { background: rgba(126, 224, 166, 0.2); }
+      /* 两段之间的提示：占满画面，盖住视频以外的一切噪声 */
+      #handover {
+        position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+        padding: 40px; background: rgba(6, 5, 4, 0.9);
+      }
+      #handover h2 { margin: 0 0 14px; font-size: clamp(30px, 4.2vw, 52px); color: var(--ok); letter-spacing: 0.06em; }
+      #handover .sub { color: var(--dim); font-size: 15px; margin: 0; }
+      #handover .ask { margin: 26px 0 6px; font-size: clamp(22px, 3.2vw, 38px); color: var(--ink); letter-spacing: 0.05em; }
+      #handover .big {
+        font-size: clamp(96px, 16vw, 210px); font-weight: 600; line-height: 1; color: var(--gold);
+        font-variant-numeric: tabular-nums; margin: 6px 0;
+      }
+      #handover .muted { color: var(--dim); font-size: 13px; margin-top: 10px; }
+      #done {
+        position: absolute; inset: 0; display: grid; place-items: center; background: rgba(6, 5, 4, 0.94);
+        text-align: center; padding: 40px;
+      }
+      #done h2 { font-size: clamp(24px, 3vw, 34px); margin: 0 0 14px; color: var(--ok); letter-spacing: 0.05em; }
+      #done p { margin: 5px 0; color: var(--dim); font-size: 14px; }
+      #done .rows { margin: 18px auto; display: grid; gap: 8px; max-width: 520px; }
+      #done .row {
+        display: flex; justify-content: space-between; gap: 16px; padding: 10px 14px; border-radius: 10px;
+        background: rgba(255, 255, 255, 0.05); font-variant-numeric: tabular-nums; font-size: 14px;
+        text-align: left;
+      }
+      #done .row b { color: var(--ink); font-weight: 600; }
+      #done .warn { color: var(--warn); font-size: 13px; text-align: left; max-width: 520px; margin: 6px auto; }
+      #done .path { font-size: 12.5px; color: var(--dim); word-break: break-all; margin-top: 10px; }
+      #done .actions { margin-top: 22px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+      .hidden { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <video id="cam" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+      <div class="hud">
+        <div class="top">
+          <span class="tag" id="recTag">未开始</span>
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">正在加载手部模型…</span>
+          <span class="spacer"></span>
+          <span class="steps" id="steps">
+            <span data-step="0">① 捏合</span><span data-step="1">② 分开</span><span data-step="2">③ 手的边界</span>
+          </span>
+        </div>
+        <div class="mid">
+          <div class="phase" id="phaseTitle">准备</div>
+          <div class="ask" id="phaseAsk">点「开始录制」：先录 20 秒「捏合」</div>
+          <div class="full" id="phaseFull"></div>
+          <div class="clock"><b id="count">--</b><small id="countUnit">秒</small></div>
+          <div class="chips" id="chips"></div>
+          <div class="bar"><i id="bar"></i></div>
+        </div>
+        <div class="bottom">
+          <span class="frames" id="frames">未开始</span>
+          <span>
+            <button id="start" disabled>开始录制</button>
+            <button id="next" class="hidden" disabled>本段够了 →</button>
+          </span>
+        </div>
+      </div>
+
+      <div id="handover" class="hidden">
+        <div>
+          <h2 id="handoverTitle">✓ 捏合够了</h2>
+          <p class="sub" id="handoverSub"></p>
+          <p class="ask" id="handoverAsk">现在把大拇指和食指分开</p>
+          <div class="big" id="handoverCount">3</div>
+          <p class="muted">倒计时这 3 秒是缓冲，不计入任何一段</p>
+        </div>
+      </div>
+
+      <div id="done" class="hidden">
+        <div>
+          <h2 id="doneTitle">两段都录完了</h2>
+          <p id="doneBody"></p>
+          <div class="rows" id="doneRows"></div>
+          <div id="doneWarn"></div>
+          <p class="path" id="donePath"></p>
+          <div class="actions">
+            <a class="linkbtn" id="toAim" href="./?aim=1">③ 继续：录手的边界 →</a>
+            <button id="again">再录一遍</button>
+            <a class="linkbtn" id="toHome" href="./">回到采集首页</a>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./guided.js"></script>
+  </body>
+</html>
