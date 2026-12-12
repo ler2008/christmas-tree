@@ -10,9 +10,9 @@
  *            deliberately flatter in z so all 20 stay large enough on screen to
  *            be pointed at.
  *   wall   — "分开" blooms exactly one photo: the one whose ball the hand had
- *            picked. A pinch held while the hand travels steps it to the next
- *            photo (the same snap as the ball picker), so the view is one card
- *            at a time with the departing card sliding away behind it.
+ *            picked. A pinch flipped left or right moves it one photo that way
+ *            (`pinchFlip`), so the view is one card at a time with the
+ *            departing card sliding away behind it.
  */
 
 const TAU = Math.PI * 2;
@@ -116,22 +116,28 @@ export function wallPose(delta, { radius = 7.4, height = 1.9, compact = false } 
   };
 }
 
+// How far the hand has to travel (NDC) before a pinch flips one photo. The
+// pinch point measured ~0.03 NDC of jitter on the recorded sessions, so this
+// sits well clear of it while still being a short, easy move.
+export const PINCH_FLIP_DISTANCE = 0.08;
+
 /**
- * Step the photo view by the hand's horizontal travel.
+ * One photo per pinch.
  *
- * Same snap as the ball picker: the hand has to travel `step` (NDC) before the
- * photo changes, and the anchor moves along with it, so one continuous sweep
- * keeps stepping at a steady rate while a hovering hand cannot flicker between
- * two photos. Reversing costs a full `step` back, which is the hysteresis that
- * keeps the edge of a threshold from chattering.
+ * The switch is a single decision, not a rate: once the hand has travelled
+ * `threshold` in one direction the photo changes once and the pinch is spent.
+ * Carrying the hand across the whole frame does not fling through the rest of
+ * the album, and coming back does not undo it — the next photo needs a fresh
+ * pinch. That is what makes a flip land exactly one card no matter how large
+ * the movement was.
+ *
+ * `flipped` is the caller's latch for the current pinch; reset it when a new
+ * pinch starts. Returns the direction (+1 next, -1 previous, 0 no change).
  */
-export function snapStep({ index = 0, x = 0, anchorX = 0, step = 0.16, count = 1 } = {}) {
-  const total = Math.max(1, count);
-  const offset = x - anchorX;
-  const steps = Math.trunc(offset / step);
-  if (!steps) return { index, anchorX, steps: 0 };
-  const next = (((index + steps) % total) + total) % total;
-  return { index: next, anchorX: anchorX + steps * step, steps };
+export function pinchFlip({ flipped = false, dx = 0, threshold = PINCH_FLIP_DISTANCE } = {}) {
+  if (flipped) return { flipped: true, direction: 0 };
+  if (!Number.isFinite(dx) || Math.abs(dx) < threshold) return { flipped: false, direction: 0 };
+  return { flipped: true, direction: dx > 0 ? 1 : -1 };
 }
 
 /** Shortest signed distance between two slot indices on a ring. */

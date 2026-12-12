@@ -23,10 +23,11 @@ import {
 import { CALIBRATION_STEPS, GestureCalibration } from '../src/core/gesture-calibration.js';
 import {
   CLOUD,
+  PINCH_FLIP_DISTANCE,
   cloudAnchors,
   cloudFit,
+  pinchFlip,
   ringDelta,
-  snapStep,
   wallPose,
 } from '../src/core/gallery-layout.js';
 
@@ -853,21 +854,29 @@ check('cards on the other side mirror', slideCard.x === -wallPose(-0.3).x);
 check('cards far around the ring are invisible', !hiddenCard.visible);
 check('ringDelta takes the short way round', ringDelta(19, 0, 20) === -1 && ringDelta(1, 0, 20) === 1);
 
-// The step snap of the photo view: a hovering hand stays on its photo, a
-// deliberate sweep steps exactly one card per `step` of travel, and reversing
-// costs a full step back (hysteresis).
-const snapBase = { index: 5, anchorX: 0, step: 0.16, count: 20 };
-const snapBelow = snapStep({ ...snapBase, x: 0.1 });
-const snapAt = snapStep({ ...snapBase, x: 0.16 });
-const snapFar = snapStep({ ...snapBase, x: 0.45 });
-const snapBack = snapStep({ ...snapBase, x: -0.16 });
-const snapWrap = snapStep({ index: 19, x: 0.16, anchorX: 0, step: 0.16, count: 20 });
-check('a hovering hand does not change photo', snapBelow.steps === 0 && snapBelow.index === 5);
-check('a step of travel moves exactly one photo', snapAt.steps === 1 && snapAt.index === 6);
-check('a fast sweep moves several photos', snapFar.steps === 2 && snapFar.index === 7);
-check('the anchor follows so a sweep keeps stepping', Math.abs(snapFar.anchorX - 0.32) < 1e-9);
-check('reversing needs a full step back', snapBack.steps === -1 && snapBack.index === 4);
-check('stepping past the last photo wraps', snapWrap.index === 0);
+// The flip of the photo view: one pinch, one photo. A hand that stays put never
+// flips; a move past the threshold flips once in the direction it moved; the
+// same pinch cannot flip a second time however far it goes, and coming back
+// does not undo the step. A fresh pinch flips again.
+const flipQuiet = pinchFlip({ dx: 0.02 });
+const flipRight = pinchFlip({ dx: 0.09 });
+const flipLeft = pinchFlip({ dx: -0.09 });
+const flipSpent = pinchFlip({ flipped: true, dx: 1.4 });
+const flipSpentBack = pinchFlip({ flipped: true, dx: -1.4 });
+check('a hovering hand does not change photo', flipQuiet.direction === 0 && flipQuiet.flipped === false);
+check('a move right flips to the next photo', flipRight.direction === 1 && flipRight.flipped === true);
+check('a move left flips to the previous photo', flipLeft.direction === -1);
+check(
+  'the threshold is a short move, not a sweep of the frame',
+  PINCH_FLIP_DISTANCE > 0.03 * 2 && PINCH_FLIP_DISTANCE < 0.12,
+  `${PINCH_FLIP_DISTANCE} NDC (pinch-point jitter measured 0.03)`,
+);
+check('a spent pinch cannot flip again', flipSpent.direction === 0 && flipSpent.flipped === true);
+check('coming back inside a spent pinch does not undo it', flipSpentBack.direction === 0);
+check(
+  'a fresh pinch is able to flip again',
+  pinchFlip({ flipped: false, dx: -0.2 }).direction === -1,
+);
 
 /*
  * Framing: a visible card must not hang off the screen. Both layouts are

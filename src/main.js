@@ -358,14 +358,14 @@ function handleGesture(event) {
         break;
       }
       gallery.beginAim(event.ndc);
-      if (display === 'wall') showToast('捏合 · 左右移动换照片', 1700);
+      if (display === 'wall') showToast('捏合 · 左右移动，一次翻一张', 1700);
       break;
 
     case 'spread':
       // 分开 only blooms the photo of the ball that was picked. It is ignored
       // in the photo view, where the photos are already open.
       if (display === 'drift' && gallery.expandWall()) {
-        showToast('分开 · 只展开这一张 · 捏合移动换照片', 2800);
+        showToast('分开 · 只展开这一张 · 捏合移动一次翻一张', 2800);
       }
       break;
 
@@ -581,8 +581,8 @@ async function init() {
         // depends on whether a photo is open.
         const tip = wall
           ? gallery.isAiming
-            ? '移动换照片 · 松手留下这张'
-            : '捏合移动换照片 · 握拳收回'
+            ? '移动一下翻一张 · 松手留下这张'
+            : '捏合移动翻一张 · 握拳收回'
           : gallery.isAiming
             ? '松手或分开 · 只展开这一张'
             : '捏合选择 · 分开展开这一张';
@@ -707,21 +707,44 @@ async function init() {
           expect('the page switches to photo mode', document.body.classList.contains('is-wall'));
 
           const base = dev.state().index;
+          const total = dev.state().total;
           dev.hand(0.1, 0, true);
           dev.gesture({ type: 'grabstart', ndc: { x: 0.1, y: 0 } });
           dev.hand(0.5, 0, true);
-          await wait(520);
+          await wait(440);
           state = dev.state();
           expect(
-            'a pinch-drag steps through the photos',
-            state.index === (base + 2) % state.total,
-            `index=${state.index} base=${base} total=${state.total}`,
+            'a pinch-drag flips exactly one photo',
+            state.index === (base + 1) % total,
+            `index=${state.index} base=${base} total=${total}`,
           );
 
-          dev.hand(0.4, 0, true);
-          await wait(320);
+          // However far the hand keeps going in the same pinch, the album must
+          // not race away.
+          dev.hand(0.95, 0, true);
+          await wait(360);
           state = dev.state();
-          expect('a small hand drift does not flip the photo', state.index === (base + 2) % state.total);
+          expect(
+            'how far the hand travels no longer matters',
+            state.index === (base + 1) % total,
+            `index=${state.index}`,
+          );
+
+          dev.hand(0.2, 0, true);
+          await wait(300);
+          state = dev.state();
+          expect('the pinch is spent after its one photo', state.index === (base + 1) % total);
+
+          dev.gesture({ type: 'grabend' });
+          dev.gesture({ type: 'grabstart', ndc: { x: 0.2, y: 0 } });
+          dev.hand(-0.2, 0, true);
+          await wait(440);
+          state = dev.state();
+          expect(
+            'a fresh pinch flips one photo the other way',
+            state.index === base,
+            `index=${state.index} base=${base}`,
+          );
           dev.gesture({ type: 'grabend' });
 
           dev.gesture({ type: 'gather' });

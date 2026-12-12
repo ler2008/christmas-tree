@@ -118,8 +118,15 @@ async function handleCapture(req, res) {
     const name = `noel-gesture-${stamp()}.json`;
     const target = path.join(CAPTURE_DIR, name);
     await fs.writeFile(target, text, 'utf8');
-    const frames = (parsed.rounds || []).reduce((sum, r) => sum + (r.record?.samples?.length || 0), 0);
-    console.log(`SAVED ${name} bytes=${body.length} rounds=${parsed.rounds?.length || 0} frames=${frames}`);
+    const frames =
+      (parsed.rounds || []).reduce((sum, r) => sum + (r.record?.samples?.length || 0), 0) +
+      (parsed.free?.frames || 0) +
+      (parsed.practice?.frames || 0) +
+      (parsed.spread?.frames || 0);
+    console.log(
+      `SAVED ${name} bytes=${body.length} kind=${parsed.kind || 'calibration'} frames=${frames}` +
+        (parsed.free?.markers ? ` markers=${parsed.free.markers.length}` : ''),
+    );
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, file: name, bytes: body.length, frames }));
   } catch (error) {

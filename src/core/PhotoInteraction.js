@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { CONFIG } from '../config.js';
-import { WALL, cloudAnchors, cloudFit, ringDelta, snapStep, wallPose } from './gallery-layout.js';
+import {
+  PINCH_FLIP_DISTANCE,
+  WALL,
+  cloudAnchors,
+  cloudFit,
+  pinchFlip,
+  ringDelta,
+  wallPose,
+} from './gallery-layout.js';
 
 const PHOTO_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -150,10 +158,6 @@ const AIM_STICKY = 1.5;
 // A new ball only takes over after it has been the nearest one for this long:
 // the hand crosses other balls on its way to the one it wants.
 const AIM_DWELL = 0.09;
-// Hand travel (NDC) that steps the single-photo view to the next photo. This is
-// the same snap the ball picker has: a hovering hand stays on its photo, a
-// deliberate sweep steps card by card.
-const WALL_AIM_STEP = 0.16;
 
 const damp = (current, target, lambda, dt) =>
   THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
@@ -458,9 +462,10 @@ export class PhotoInteraction {
     this.cloudScale = 1;
     this.cloudScaleY = 1;
     this.time = 0;
-    // Where the hand was when the current photo became the front one; the step
-    // snap in `updateAim` measures against it.
-    this.wallAim = { anchorX: 0 };
+    // Where the hand was when the current pinch began, and whether that pinch
+    // has already spent its one flip. The photo view flips once per pinch, so
+    // `flipped` is the latch `updateAim` checks.
+    this.wallAim = { anchorX: 0, flipped: false };
     this.aimCandidate = null;
     this.aimCandidateSince = 0;
 
@@ -1462,8 +1467,13 @@ export class PhotoInteraction {
 
     if (this.display === 'wall') {
       this.aiming = true;
-      this.wallAim = { anchorX: point.x };
-      // Refresh the hint: a pinch in the photo view means "flip through", not
+      // The travel is measured from where the hand was when the pinch began, so
+      // a slow drift cannot add up to a second photo later in the same pinch.
+      this.wallAim = {
+        anchorX: this.handActive ? this.handNdc.x : point.x,
+        flipped: false,
+      };
+      // Refresh the hint: a pinch in the photo view means "flip one photo", not
       // "pick a ball".
       this.emitSelection('aim');
       return true;
@@ -1482,16 +1492,17 @@ export class PhotoInteraction {
     const point = ndc ?? this.smoothHand;
 
     if (this.display === 'wall') {
-      const step = snapStep({
-        index: this.carouselIndex,
-        x: point.x,
-        anchorX: this.wallAim.anchorX,
-        step: WALL_AIM_STEP,
-        count: this.photos.length,
+      // The wall reads the unfiltered pinch point: the smoothed one lags the
+      // hand by a frame or two, and that lag would be measured as travel.
+      const x = this.handActive ? this.handNdc.x : point.x;
+      const flip = pinchFlip({
+        flipped: this.wallAim.flipped,
+        dx: x - this.wallAim.anchorX,
+        threshold: PINCH_FLIP_DISTANCE,
       });
-      if (step.steps) {
-        this.wallAim.anchorX = step.anchorX;
-        this.stepWall(step.index, 'aim');
+      if (flip.direction) {
+        this.wallAim.flipped = flip.flipped;
+        this.stepWall(this.carouselIndex + flip.direction, 'aim');
       }
       return this.photos[this.carouselIndex] ?? null;
     }

@@ -63,6 +63,13 @@
       }
       button:hover { background: rgba(232, 185, 106, 0.26); transform: translateY(-1px); }
       button:disabled { opacity: 0.45; cursor: default; transform: none; }
+      a.linkbtn {
+        display: inline-block; margin-left: 10px; text-decoration: none;
+        font-size: 15px; padding: 11px 24px; border-radius: 999px;
+        border: 1px solid rgba(232, 185, 106, 0.3); color: var(--dim);
+        background: rgba(255, 255, 255, 0.04);
+      }
+      a.linkbtn:hover { color: var(--gold); border-color: rgba(232, 185, 106, 0.55); }
       #done {
         position: absolute; inset: 0; display: grid; place-items: center; background: rgba(6, 5, 4, 0.9);
         text-align: center; padding: 40px; gap: 12px;
@@ -95,6 +102,7 @@
             <button id="start" disabled>开始采集</button>
             <button id="practice" disabled>只练捏合</button>
             <button id="spreadBtn" disabled>练「分开」</button>
+            <a class="linkbtn" href="./free.html">自由录制 ⇢</a>
             <button id="stop" class="hidden">提前结束并保存</button>
           </span>
         </div>
