@@ -42,7 +42,7 @@
 - **柔光层**：Bloom 半径加大配合树后暖色光晕与一层呼吸感的 CSS 柔光，粒子边缘由硬点变成带光晕的软点。
 - **极光夜空**：黑色背景上叠了三道缓慢漂移的极光帘幕（青绿 → 蓝紫），带竖向光栅、随高度变淡，并避开左侧标题区；手机端自动降到 2 个噪声八度。
 - **雪花**：树上嵌着十几片白色六角雪花装饰（缓慢自转、轻微呼吸），空中还有一层较大的旋转雪花缓缓飘落，与细雪颗粒分层。
-- **圣诞装饰**：金黄 / 玫瑰 / 珍珠 / 绯红小球随机挂在锥面上；照片球也带金冠、短线与小松针簇，从枝条下垂落，与普通装饰球同一套材质语言。
+- **圣诞装饰**：金黄 / 玫瑰 / 珍珠 / 绯红小球随机挂在锥面上；照片球也带金冠、金钩、吊绳与小松针簇，按真实吊坠的方式斜挂在枝条外侧（前后景会随树旋转变化），与普通装饰球同一套材质语言。
 - **星尘模式**：张开手掌打散、握拳合拢，两个状态间平滑迁移，星尘状态有差速旋涡与自由浮动。
 - **发光相框**：Shader 绘制圆角发光边框，照片从中心缓动飞入，轻微上下漂浮。
 - **捏合查看**：指尖光标 → Raycaster 命中金色小球 → 小球展开成 2D 照片 → 松手收回。
@@ -284,7 +284,9 @@ aurora: { intensityDesktop: 0.66, intensityMobile: 0.56 }
 gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 ```
 
-树的粉/白配色在 `src/core/ParticleTree.js` 的 `TREE_PALETTE` 中调整；彩带宽度与金箔色在 `ribbonWidth` 与 `ribbon.js` 的片元着色器里；极光帘幕位置/色相在 `atmosphere.js` 的 `auroraFragment`；雪花尺寸/数量在 `snowflakes.js`。照片球的吊绳长度、球体大小与下垂角度在 `PhotoInteraction.js` 顶部的 `HANG_LENGTH / HANG_PROUD / HANG_TILT / ORB_SCALE_FACTOR`。
+树的粉/白配色在 `src/core/ParticleTree.js` 的 `TREE_PALETTE` 中调整；彩带宽度与金箔色在 `ribbonWidth` 与 `ribbon.js` 的片元着色器里；极光帘幕位置/色相在 `atmosphere.js` 的 `auroraFragment`；雪花尺寸/数量在 `snowflakes.js`。
+
+照片球的吊绳长度、球体大小、外倾角度与朝向权重在 `PhotoInteraction.js` 顶部：`HANG_LENGTH / ORB_PROUD / HANG_TILT / ORB_SCALE_FACTOR / ORB_FACE_BIAS`。其中 `ORB_FACE_BIAS` 越小越接近“照片朝树外、随树旋转”，越大越朝向镜头；当前 0.75 是透视与可读性之间的折中。
 
 小球命中容差在 `PhotoInteraction.pickNearestByScreen()`。
 
@@ -325,7 +327,7 @@ gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 - MediaPipe Worker 在开发服务器与生产构建下均成功加载；
 - `OPEN / FIST / pinch` 的分类函数通过合成关键点测试；
 - 状态机 → `ParticleTree` 打散/合拢、手部横移 → 旋转、`pinch` → `beginGrab` → 跟随 → 松手释放的链路通过事件注入测试；
-- 照片球挂在树冠上，捏合展开成 2D、松手收回；
+- 照片球挂在树冠上，捏合展开成 2D、松手收回；球体朝向为 3D 树坐标（非平面贴屏），树旋转时球面与照片窗会正确透视变化；
 - **真实摄像头校准**：在可见 Edge 窗口中（不保存视频）确认 `OPEN` 连续 57 帧全部识别，`FIST` 42/57 帧识别（其余 15 帧为从张开到握拳的过渡），捏合单独测试中产生 23 个有效抓取帧；手指伸直判定已从“离手腕距离”改为“关节夹角”，避免手旋转时误判；
 - 已按最新要求移除 `VICTORY` 和 `THUMB_UP`：张开只打散、握拳只合拢、横移旋转、捏合只处理照片；
 - 本轮改动（彩带 / 雪花 / 极光 / 悬挂照片球）在 1280×800、768×1024、390×844 三档截图确认：金色彩带沿树身连续缠绕、雪花分层不遮挡标题、极光只在树后出现、照片球带金冠与吊绳垂落；

@@ -120,19 +120,25 @@ const MOBILE_SLOTS = [
 ];
 
 const ORB_RADIUS = 0.36;
-// The cord is long enough to read as a hanging thread instead of a glued-on
-// cap, and the ball is big enough that the photo still reads at a distance.
-const HANG_LENGTH = 0.7;
+// The cord is just long enough to read as a hanging thread.
+const HANG_LENGTH = 0.78;
 const ORB_SCALE_FACTOR = 1.2;
-// The cone narrows as it rises, so a ball hung straight down would sink into
-// the needles at its own height. The cord leans back into the tree instead, so
-// the ball dangles just in front of the branch layer, like a real ornament.
-const HANG_PROUD = 0.22;
-const HANG_TILT = -0.5;
-const HANG_DROP = HANG_LENGTH * Math.cos(HANG_TILT);
+// How far the ball sits outside the cone surface at its own height: the back
+// half stays in the needles, the photo window stays clear of them.
+const ORB_PROUD = 0.32;
+// The cord leans out of the branch instead of dropping straight down. A real
+// ornament comes to rest against the branch layer below, so this tilt is both
+// physical and what makes the cord disappear into the needles.
+const HANG_TILT = 0.7;
+// How much the closed ornament leans toward the viewer instead of straight
+// outward. 0 = strictly radial (photo turns away with the tree), 1 = always
+// facing the viewer. Halfway keeps a visible 3D turn and still readable photos.
+const ORB_FACE_BIAS = 0.75;
 
 const damp = (current, target, lambda, dt) =>
   THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
+
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 function makeFrameMaterial(width, height) {
   return new THREE.ShaderMaterial({
@@ -393,6 +399,8 @@ export class PhotoInteraction {
     this._v2 = new THREE.Vector3();
     this._v3 = new THREE.Vector3();
     this._billboardProbe = new THREE.Object3D();
+    this._outwardQuat = new THREE.Quaternion();
+    this._targetQuat = new THREE.Quaternion();
 
     this.cursorTexture = makeCursorTexture();
     this.orbGlowTexture = makeOrbGlowTexture();
@@ -513,85 +521,134 @@ export class PhotoInteraction {
     group.add(swing);
 
     const goldMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffc96b,
-      metalness: 0.62,
-      roughness: 0.2,
-      emissive: 0x3b1d00,
-      emissiveIntensity: 0.7,
+      color: 0xa06a1e,
+      metalness: 0.35,
+      roughness: 0.3,
+      emissive: 0x120800,
+      emissiveIntensity: 0.22,
+      envMapIntensity: 0.32,
     });
-    const sphere = new THREE.Mesh(new THREE.SphereGeometry(ORB_RADIUS, 28, 20), goldMaterial);
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(ORB_RADIUS, 32, 24), goldMaterial);
     sphere.userData.photoId = id;
     sphere.renderOrder = 10;
 
+    // A fresnel rim over the same sphere: the bright edge is what separates a
+    // round bauble from the equally bright particle cloud behind it.
+    const rimShellMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color('#ffdca8') },
+        uStrength: { value: 0.32 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vNormal;
+        varying vec3 vView;
+        void main() {
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          vNormal = normalize(normalMatrix * normal);
+          vView = normalize(-mvPosition.xyz);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uStrength;
+        varying vec3 vNormal;
+        varying vec3 vView;
+        void main() {
+          float fresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), 3.6);
+          gl_FragColor = vec4(uColor, fresnel * uStrength);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+    });
+    const rimShell = new THREE.Mesh(
+      new THREE.SphereGeometry(ORB_RADIUS * 1.004, 32, 24),
+      rimShellMaterial,
+    );
+    rimShell.renderOrder = 11;
+
     const discMaterial = new THREE.MeshBasicMaterial({
       map: texture,
-      color: new THREE.Color(1.45, 1.3, 1.22),
+      color: new THREE.Color(1.18, 1.1, 1.05),
       side: THREE.FrontSide,
       transparent: true,
       depthWrite: false,
       toneMapped: false,
     });
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(ORB_RADIUS * 0.56, 40), discMaterial);
-    disc.position.z = ORB_RADIUS * 1.02;
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(ORB_RADIUS * 0.55, 44), discMaterial);
+    disc.position.z = ORB_RADIUS * 1.05;
     disc.renderOrder = 11;
     disc.userData.photoId = id;
 
     const bezelMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffd58a,
+      color: 0xc98f38,
       metalness: 0.7,
-      roughness: 0.24,
-      emissive: 0x4a2a00,
-      emissiveIntensity: 0.55,
+      roughness: 0.3,
+      emissive: 0x1f1100,
+      emissiveIntensity: 0.25,
+      envMapIntensity: 0.45,
     });
     const bezel = new THREE.Mesh(
-      new THREE.TorusGeometry(ORB_RADIUS * 0.58, ORB_RADIUS * 0.048, 10, 48),
+      new THREE.TorusGeometry(ORB_RADIUS * 0.58, ORB_RADIUS * 0.035, 12, 56),
       bezelMaterial,
     );
     bezel.position.z = ORB_RADIUS * 1.02;
     bezel.renderOrder = 12;
 
     const rimMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffe0a8,
+      color: 0xffe6bb,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.6,
+      opacity: 0.38,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       toneMapped: false,
     });
     const rim = new THREE.Mesh(
-      new THREE.RingGeometry(ORB_RADIUS * 0.6, ORB_RADIUS * 0.66, 44),
+      new THREE.RingGeometry(ORB_RADIUS * 0.605, ORB_RADIUS * 0.66, 48),
       rimMaterial,
     );
-    rim.position.z = ORB_RADIUS * 1.03;
+    rim.position.z = ORB_RADIUS * 1.065;
     rim.renderOrder = 13;
 
     const capMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffe0a0,
-      metalness: 0.75,
-      roughness: 0.28,
-      emissive: 0x3a2200,
-      emissiveIntensity: 0.5,
+      color: 0x6b4514,
+      metalness: 0.6,
+      roughness: 0.34,
+      emissive: 0x150b00,
+      emissiveIntensity: 0.2,
+      envMapIntensity: 0.4,
     });
     const cap = new THREE.Mesh(
-      new THREE.CylinderGeometry(ORB_RADIUS * 0.2, ORB_RADIUS * 0.26, ORB_RADIUS * 0.18, 16),
+      new THREE.CylinderGeometry(ORB_RADIUS * 0.3, ORB_RADIUS * 0.38, ORB_RADIUS * 0.3, 18),
       capMaterial,
     );
-    cap.position.y = ORB_RADIUS * 0.98;
+    cap.position.y = ORB_RADIUS * 1.02;
     cap.renderOrder = 12;
 
-    const hook = new THREE.Mesh(
-      new THREE.TorusGeometry(ORB_RADIUS * 0.13, ORB_RADIUS * 0.032, 8, 18),
+    const collar = new THREE.Mesh(
+      new THREE.TorusGeometry(ORB_RADIUS * 0.36, ORB_RADIUS * 0.045, 8, 26),
       capMaterial,
     );
-    hook.position.y = ORB_RADIUS * 1.1;
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = ORB_RADIUS * 0.99;
+    collar.renderOrder = 13;
+
+    const hook = new THREE.Mesh(
+      new THREE.TorusGeometry(ORB_RADIUS * 0.17, ORB_RADIUS * 0.04, 8, 20),
+      capMaterial,
+    );
+    hook.position.y = ORB_RADIUS * 1.26;
     hook.renderOrder = 12;
 
-    // Where the cord meets the branch: a small gold clasp plus a two-needle
-    // sprig. Without them the thread ends on nothing and the ball looks pasted
-    // in front of the tree instead of hung on it.
+    // Where the cord meets the branch: a small gold clasp plus a fan of needles.
+    // The anchor sits inside the foliage, so the cord vanishes into the tree
+    // instead of ending in mid-air.
     const clasp = new THREE.Mesh(
-      new THREE.SphereGeometry(ORB_RADIUS * 0.11, 10, 8),
+      new THREE.SphereGeometry(ORB_RADIUS * 0.14, 10, 8),
       capMaterial,
     );
     clasp.renderOrder = 12;
@@ -603,8 +660,8 @@ export class PhotoInteraction {
       emissive: 0x3a1a24,
       emissiveIntensity: 0.5,
     });
-    // A small fan of needles at the pivot: the cord is tied into a twig, not
-    // into thin air.
+    // A small fan of needles where the cord is tied, so the last visible bit of
+    // cord ends in foliage.
     const sprig = new THREE.Group();
     for (let i = 0; i < 5; i += 1) {
       const length = ORB_RADIUS * (0.42 + (i % 3) * 0.12);
@@ -620,26 +677,23 @@ export class PhotoInteraction {
       sprig.add(needle);
     }
 
-    // The cord lives in the swing pivot's space, starting inside the ball's cap
-    // so it stays connected no matter how big the ornament renders.
-    const stringGeometry = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, -ORB_RADIUS * 0.85, 0),
-      new THREE.Vector3(0, 0.015, 0),
-    ]);
-    const stringMaterial = new THREE.LineBasicMaterial({
-      color: 0xffdca6,
-      transparent: true,
-      opacity: 0.62,
+    // The cord is a thin cylinder rather than a 1px line so it stays visible
+    // against both the dark sky and the bright needles.
+    const cordLength = HANG_LENGTH - ORB_RADIUS * 0.9;
+    const stringGeometry = new THREE.CylinderGeometry(0.016, 0.016, cordLength, 6);
+    const stringMaterial = new THREE.MeshBasicMaterial({
+      color: 0x8d5c1e,
       toneMapped: false,
     });
-    const string = new THREE.Line(stringGeometry, stringMaterial);
+    const string = new THREE.Mesh(stringGeometry, stringMaterial);
+    string.position.y = -cordLength * 0.5 + 0.02;
     string.renderOrder = 11;
 
     const glowMaterial = new THREE.SpriteMaterial({
       map: this.orbGlowTexture,
       color: 0xffc86a,
       transparent: true,
-      opacity: 0.46,
+      opacity: 0.26,
       depthWrite: false,
       depthTest: true,
       blending: THREE.AdditiveBlending,
@@ -650,25 +704,43 @@ export class PhotoInteraction {
     glow.position.z = -0.06;
     glow.renderOrder = 8;
 
+    // A soft dark halo behind the ball separates it from the bright needles, so
+    // the ornament reads as a solid object sitting in front of the tree.
+    const shadowMaterial = new THREE.SpriteMaterial({
+      map: this.orbGlowTexture,
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      depthTest: true,
+      toneMapped: false,
+    });
+    const shadow = new THREE.Sprite(shadowMaterial);
+    shadow.scale.set(2.05, 2.05, 1);
+    shadow.position.z = -ORB_RADIUS * 0.2;
+    shadow.renderOrder = 7;
+
     // A tiny specular spark on the upper-left of the glass keeps the photo
     // window from reading as a flat sticker.
     const specMaterial = new THREE.SpriteMaterial({
       map: this.orbGlowTexture,
       color: 0xfff4dd,
       transparent: true,
-      opacity: 0.4,
+      opacity: 0.5,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       toneMapped: false,
     });
     const spec = new THREE.Sprite(specMaterial);
-    spec.scale.set(0.26, 0.26, 1);
-    spec.position.set(-ORB_RADIUS * 0.32, ORB_RADIUS * 0.36, ORB_RADIUS * 1.02);
+    spec.scale.set(0.34, 0.34, 1);
+    spec.position.set(-ORB_RADIUS * 0.34, ORB_RADIUS * 0.38, ORB_RADIUS * 1.08);
     spec.renderOrder = 14;
 
-    orb.add(glow, sphere, cap, hook, disc, bezel, rim, spec);
-    swing.add(string, clasp, sprig);
-    group.add(orb);
+    orb.add(shadow, glow, sphere, rimShell, cap, collar, hook, disc, bezel, rim, spec);
+    // Hierarchy: group (anchor, faces outward) → swing (pivot) → orb, and the
+    // static branch parts sit directly on the group so they do not sway.
+    swing.add(string, clasp);
+    group.add(sprig);
     group.renderOrder = 9;
     this.root.add(group);
 
@@ -703,7 +775,9 @@ export class PhotoInteraction {
         sprigMaterial,
         stringMaterial,
         glowMaterial,
+        shadowMaterial,
         specMaterial,
+        rimShellMaterial,
       ],
       open: 0,
       hitCard: false,
@@ -846,22 +920,23 @@ export class PhotoInteraction {
     const tree = this.scene.tree;
     const spread = tree ? tree.group.scale.x / Math.max(0.001, treeScale) : 1;
 
-    // The pivot is where the branch really is: on the cone surface at the
-    // cord's top, so the thread ends in foliage instead of in mid-air.
-    const pivotY = slot.y + HANG_DROP / treeScale;
-    const tPivot = THREE.MathUtils.clamp(
-      (pivotY - settings.baseY) / settings.height,
+    // The ball hangs at its own slot height, just outside the cone surface at
+    // that height, so half of it stays nestled in the needles. Because the cord
+    // leans out of the branch, the anchor has to sit back and above the ball.
+    const tBall = THREE.MathUtils.clamp(
+      (slot.y - settings.baseY) / settings.height,
       0.06,
-      0.97,
+      0.95,
     );
-    const radius = settings.baseRadius * (1 - tPivot) * treeScale * spread + HANG_PROUD;
+    const ballRadius = settings.baseRadius * (1 - tBall) * treeScale * spread + ORB_PROUD;
+    const lean = HANG_LENGTH * Math.sin(HANG_TILT);
+    const rise = HANG_LENGTH * Math.cos(HANG_TILT);
+    const radius = ballRadius - lean;
     const angle = slot.angle + rotation;
 
     return {
       x: this.centerX + Math.sin(angle) * radius,
-      // The ball hangs straight down from that pivot; the cone's own slope makes
-      // it settle in the layer below the branch, like a real ornament.
-      y: slot.y * treeScale + HANG_DROP,
+      y: slot.y * treeScale + rise,
       z: Math.cos(angle) * radius,
       scale: slot.scale,
       tilt: 0,
@@ -1409,25 +1484,39 @@ export class PhotoInteraction {
 
       photo.group.position.set(photo.anchor.x, photo.anchor.y + bob, photo.anchor.z);
 
-      // Hanging baubles sway from the pivot at the top of the cord, leaning
-      // back into the tree so the ball sits proud of the branch layer.
+      // A real pendant: the cord leans out of the branch and swings around the
+      // pivot in both the radial and the tangential plane.
       const sway = 1 - Math.min(1, open);
-      photo.swing.rotation.z = Math.sin(time * 0.85 + photo.phase) * 0.06 * sway;
+      photo.swing.rotation.z = Math.sin(time * 0.8 + photo.phase) * 0.055 * sway;
       photo.swing.rotation.x =
-        HANG_TILT + Math.cos(time * 0.64 + photo.phase * 1.3) * 0.03 * sway;
+        -HANG_TILT + Math.cos(time * 0.63 + photo.phase * 1.3) * 0.04 * sway;
 
-      // Eased billboard: compute the yaw target on a probe, then slerp toward it
-      // so a released frame settles naturally instead of snapping.
+      // Orientation is real 3D, not a flat camera billboard: the photo window is
+      // anchored to the tree, so it swings around the cone as the tree rotates
+      // and shows proper perspective. A partial lean toward the viewer keeps the
+      // photo legible at the sides; an opened card turns fully to the viewer.
+      const ox = photo.anchor.x - this.centerX;
+      const oz = photo.anchor.z;
+      this._outwardQuat.setFromAxisAngle(UP_AXIS, Math.atan2(ox, oz));
+
       this._billboardProbe.position.copy(photo.group.position);
       this._billboardProbe.lookAt(camera.position.x, photo.group.position.y, camera.position.z);
-      photo.group.quaternion.slerp(
+
+      const openBlend = THREE.MathUtils.clamp((open - 0.04) / 0.3, 0, 1);
+      const faceCamera = ORB_FACE_BIAS + (1 - ORB_FACE_BIAS) * openBlend;
+      this._targetQuat.slerpQuaternions(
+        this._outwardQuat,
         this._billboardProbe.quaternion,
-        1 - Math.exp(-9 * dt),
+        faceCamera,
       );
+      photo.group.quaternion.slerp(this._targetQuat, 1 - Math.exp(-11 * dt));
 
       photo.card.visible = open > 0.015;
       photo.orb.visible = open < 0.985;
       photo.card.scale.setScalar(Math.max(0.001, photo.anchor.scale * Math.max(0, open)));
+      // The ball hangs a cord length below the group origin, so the card rises
+      // out of the ball while it opens instead of popping in above it.
+      photo.card.position.y = -HANG_LENGTH * (1 - Math.min(1, open));
       photo.orb.scale.setScalar(Math.max(0.001, photo.orbScale * Math.max(0, 1 - open)));
       photo.card.rotation.z =
         photo.anchor.tilt +
