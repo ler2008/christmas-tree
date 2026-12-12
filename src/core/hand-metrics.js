@@ -55,10 +55,11 @@ export const DEFAULT_THRESHOLDS = {
   fistEnter: 0.7,
   fistStay: 0.76,
   thumbFree: 0.9, // thumb straighter than this means "not a fist"
-  pinchOn: 0.32,
-  pinchOff: 0.48,
+  pinchOn: 0.4,
+  pinchOff: 0.6,
+  pinchIndexMin: 0.7,
   pinchConfirmFrames: 2,
-  pinchReleaseFrames: 2,
+  pinchReleaseFrames: 3,
   stateFrames: 3,
   stateMinDwellMs: 220,
   rotateDeadZone: 0.004,
@@ -196,24 +197,28 @@ export function measureHand(landmarks, { aspect = 4 / 3 } = {}) {
 }
 
 /**
- * Pinch contact test: thumb tip and index tip close together. The ratio is
- * already normalised by palm width, so it is independent of distance and hand
- * size.
+ * Pinch contact: thumb tip and index tip close together *and* the index still
+ * extended. Both halves were measured on a real hand holding a pinch for 6.3 s
+ * with on-screen feedback (202 verified frames) against 279 real fist frames:
  *
- * There used to be a second condition here ("the pinch point must sit in front
- * of the palm, not collapsed onto it"). A 851-frame webcam session with a real
- * hand showed that gate separated nothing in the intended direction: at a 0.6
- * cut it rejected 29% of genuine pinches while letting 83% of fist frames
- * through, because a fist's thumb and index tips also end up in front of the
- * palm. Frequency of "looks like a pinch" by gate level, measured:
- *   reach > 0.6  -> real pinch 71%, fist 83%
- *   reach > 0.7  -> real pinch 38%, fist 68%
- * So contact is decided by tip distance alone; keeping a fist from opening a
- * photo card is the gallery hit test's job (a grab only fires over a bauble).
+ *            index straightness        tip distance / palm
+ *   pinch    0.842 .. 0.954            0.256 .. 0.315
+ *   fist     0.450 .. 0.628            0.215 .. 0.471
+ *
+ * Tip distance alone cannot separate them (a fist closes the tips too), so the
+ * index's extension is what makes the rule work: 100% of verified pinches pass,
+ * and fist false positives drop from 49.5% to 0.0%. This is also why the rule
+ * looks at the thumb/index pair rather than the whole hand.
+ *
+ * An earlier "the pinch point must sit in front of the palm" test was removed:
+ * it measured worse than chance (at 0.6 it passed 83% of fists and 71% of real
+ * pinches).
  */
 export function isPinchContact(features, thresholds = DEFAULT_THRESHOLDS) {
   if (!features || !Number.isFinite(features.pinchRatio)) return false;
-  return features.pinchRatio <= thresholds.pinchOn;
+  if (features.pinchRatio > thresholds.pinchOn) return false;
+  const index = features.fingers?.index?.straight;
+  return Number.isFinite(index) ? index >= thresholds.pinchIndexMin : true;
 }
 
 /**
@@ -248,7 +253,7 @@ export function classifyFrame(features, prevState, thresholds = DEFAULT_THRESHOL
   );
   const confidence = state === STATES.OPEN ? openConfidence : state === STATES.FIST ? fistConfidence : 0;
 
-  const pinch = features.pinchRatio <= thresholds.pinchOn;
+  const pinch = isPinchContact(features, thresholds);
   return { state, confidence, pinch };
 }
 

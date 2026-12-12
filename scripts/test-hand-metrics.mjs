@@ -362,6 +362,19 @@ const openFrame = fakeFeatures({ straight: 1, pinch: 1.7, reach: 1.5 });
 check('contact at 0.28 counts as a pinch even close to the palm', isPinchContact(pinchFrame));
 check('an open hand is not a pinch', !isPinchContact(openFrame));
 check(
+  'a clenched hand is not a pinch even with the tips together',
+  !isPinchContact(fakeFeatures({ straight: 0.55, pinch: 0.3 })),
+);
+check(
+  'an extended index with the tips together is a pinch',
+  isPinchContact(fakeFeatures({ straight: 0.75, pinch: 0.3 })),
+);
+check(
+  'release sits above contact so a slip does not drop the photo',
+  DEFAULT_THRESHOLDS.pinchOff > DEFAULT_THRESHOLDS.pinchOn + 0.1,
+  `on=${DEFAULT_THRESHOLDS.pinchOn} off=${DEFAULT_THRESHOLDS.pinchOff}`,
+);
+check(
   'the contact line follows pinchOn',
   isPinchContact(fakeFeatures({ straight: 0.8, pinch: 0.34 }), { ...DEFAULT_THRESHOLDS, pinchOn: 0.36 }) &&
     !isPinchContact(fakeFeatures({ straight: 0.8, pinch: 0.34 }), { ...DEFAULT_THRESHOLDS, pinchOn: 0.3 }),
@@ -382,7 +395,7 @@ function earlyReleaseSession() {
   const rest = fakeFeatures({ straight: 1, pinch: 1.6, reach: 1.4 });
   push('open', rest, 40);
   push('fist', fakeFeatures({ straight: 0.5, pinch: 0.3, thumb: 0.2 }), 40);
-  push('pinch', fakeFeatures({ straight: 0.62, pinch: 0.28, reach: 0.6 }), 12);
+  push('pinch', fakeFeatures({ straight: 0.87, pinch: 0.28, reach: 0.6 }), 12);
   push('pinch', fakeFeatures({ straight: 1, pinch: 1.2, reach: 1.4 }), 28);
   push('move', rest, 20);
   push('still', rest, 20);
@@ -392,8 +405,36 @@ function earlyReleaseSession() {
 const early = earlyReleaseSession();
 check(
   'early release does not push pinchOn to the ceiling',
-  early.thresholds.pinchOn < 0.38,
+  early.thresholds.pinchOn < 0.44,
   `pinchOn=${early.thresholds.pinchOn} pinchLow=${early.stats.pinchLow}`,
+);
+check(
+  'the index gate is fitted from the frames that made contact',
+  Math.abs(early.thresholds.pinchIndexMin - 0.83) < 0.03,
+  `pinchIndexMin=${early.thresholds.pinchIndexMin} contactFrames=${early.stats.contactFrames}`,
+);
+
+// A recording where the hand never pinched must not invent an index gate.
+function noContactSession() {
+  const calibration = new GestureCalibration();
+  calibration.start();
+  const rest = fakeFeatures({ straight: 1, pinch: 1.6 });
+  const push = (step, features, count) => {
+    for (let i = 0; i < count; i += 1) calibration.push({ id: step }, features);
+  };
+  push('open', rest, 40);
+  push('fist', fakeFeatures({ straight: 0.5, pinch: 0.3, thumb: 0.2 }), 40);
+  push('pinch', fakeFeatures({ straight: 1, pinch: 1.3 }), 30);
+  push('move', rest, 20);
+  push('still', rest, 20);
+  return calibration.finish();
+}
+
+const noContact = noContactSession();
+check(
+  'a recording without a pinch keeps the default index gate',
+  noContact.thresholds.pinchIndexMin === DEFAULT_THRESHOLDS.pinchIndexMin,
+  `pinchIndexMin=${noContact.thresholds.pinchIndexMin} contactFrames=${noContact.stats.contactFrames}`,
 );
 check(
   'early release still yields a usable pinch line',

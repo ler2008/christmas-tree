@@ -256,6 +256,7 @@ function onResult(result, now) {
  * the pose and gives us frames labelled by the user's own success.
  */
 const PRACTICE_TARGET = 0.32; // production DEFAULT_THRESHOLDS.pinchOn
+const PRACTICE_LEAD_MS = 3000;
 const PRACTICE_MS = 16000;
 const practice = { active: false, startedAt: 0, samples: [], min: 9 };
 
@@ -270,7 +271,7 @@ function startPractice() {
   }
   audio?.resume?.();
   practice.active = true;
-  practice.startedAt = performance.now();
+  practice.startedAt = performance.now() + PRACTICE_LEAD_MS;
   practice.samples = [];
   practice.min = 9;
   settle = makeSmoother();
@@ -278,14 +279,15 @@ function startPractice() {
   els.practice.classList.add('hidden');
   els.stop.classList.remove('hidden');
   els.roundTag.textContent = '捏合练习';
-  els.stepLabel.textContent = '捏合';
-  els.stepHint.textContent = '拇指和食指的指尖贴在一起；数值越小越好，变绿就是判定成功';
-  els.stepHint.classList.add('hidden');
+  els.stepLabel.textContent = '准备';
+  els.stepHint.classList.remove('hidden');
+  els.stepHint.textContent = '拇指和食指的指尖贴在一起，盯着指尖距离往绿色压';
   els.bar.style.width = '0%';
   cueRound();
 }
 
 function pushPractice(now, f, landmarks) {
+  if (now < practice.startedAt) return;
   const green = f.pinchRatio <= PRACTICE_TARGET;
   practice.min = Math.min(practice.min, f.pinchRatio);
   const flat = [];
@@ -314,6 +316,12 @@ function pushPractice(now, f, landmarks) {
 function tickPractice(now) {
   if (!practice.active) return;
   const elapsed = now - practice.startedAt;
+  if (elapsed < 0) {
+    els.stepLabel.textContent = '准备';
+    els.countText.textContent = `${Math.ceil(-elapsed / 1000)} 秒后开始 · 把指尖贴紧`;
+    els.bar.style.width = '0%';
+    return;
+  }
   els.bar.style.width = `${Math.min(100, (elapsed / PRACTICE_MS) * 100).toFixed(1)}%`;
   if (elapsed >= PRACTICE_MS) endPractice();
 }

@@ -515,9 +515,12 @@ export class GestureController {
 
   /**
    * Pinch is latched with confirm/release frame counts so a one-frame glitch
-   * cannot open a photo. Contact itself is decided by tip distance only; the
-   * "pinch point in front of the palm" test that used to live here measured
-   * worse than chance on real data (see isPinchContact).
+   * cannot open or drop a photo.
+   *
+   * Entering needs contact *and* an extended index (see isPinchContact), but
+   * releasing only needs the tips to separate: people flex the index slightly
+   * while holding a pinch, and gating the release on it made the photo drop on
+   * its own. The band is wide (on 0.40 / off 0.60) for the same reason.
    */
   updatePinch(features, now) {
     const thresholds = this.thresholds;

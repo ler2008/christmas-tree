@@ -87,7 +87,7 @@ function reportPractice(file, data) {
   const ratios = samples.map((s) => s.pinch);
   const dist = stats(ratios);
   console.log(
-    `pinch ratio min=${round(dist.min)} p05=${round(dist.p05)} p50=${round(dist.p50)} p95=${round(dist.p95)} max=${round(dist.max)}`,
+    `pinch ratio min=${round(dist.min)} p05=${round(dist.p5)} p50=${round(dist.p50)} p95=${round(dist.p95)} max=${round(dist.max)}`,
   );
   const green = samples.filter((s) => s.green);
   if (!green.length) {
@@ -230,6 +230,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error.message);
+  console.error(error.stack || error.message);
   process.exit(1);
 });

@@ -10,7 +10,7 @@ import { DEFAULT_THRESHOLDS } from './hand-metrics.js';
  * exported as JSON, and the thresholds are derived from the user's own poses.
  */
 
-const STORAGE_KEY = 'noel.gesture.calibration.v1';
+const STORAGE_KEY = 'noel.gesture.calibration.v2';
 
 export const CALIBRATION_STEPS = [
   { id: 'open', label: '张开手掌', hint: '五指自然张开，掌心朝镜头', prepareMs: 1400, durationMs: 2600 },
@@ -192,14 +192,25 @@ export class GestureCalibration {
     const openRatioLow = percentile(openRatios, 0.1);
     const pinchOn = clamp(
       Number.isFinite(pinchLow) && pinchLow > 0 ? pinchLow * 1.25 : DEFAULT_THRESHOLDS.pinchOn,
-      0.14,
-      0.38,
+      0.16,
+      0.44,
     );
     const pinchOff = clamp(
-      Math.max(pinchOn + 0.1, (openRatioLow || 0.6) * 0.72),
-      pinchOn + 0.08,
-      0.68,
+      Math.max(pinchOn + 0.18, (openRatioLow || 0.6) * 0.72),
+      pinchOn + 0.16,
+      0.72,
     );
+
+    // A real pinch keeps the index extended while a fist curls it, so the gate
+    // comes from the frames that actually made contact — and only if there were
+    // enough of them. A recording where the hand never pinched keeps the
+    // default instead of fitting a rule out of noise.
+    const contactFrames = pinchSamples.filter((s) => Number.isFinite(s.pinch) && s.pinch <= 0.5);
+    const contactIndex = contactFrames.map((s) => s.straight?.[0]).filter(Number.isFinite).sort((a, b) => a - b);
+    const pinchIndexMin =
+      contactIndex.length >= 5
+        ? clamp(percentile(contactIndex, 0.05) - 0.04, 0.55, 0.86)
+        : DEFAULT_THRESHOLDS.pinchIndexMin;
 
     // Jitter while the hand is supposed to be still sets the rotation dead zone.
     const stillJitter = [];
@@ -220,6 +231,7 @@ export class GestureCalibration {
       fistStay: round(fistEnter + 0.05),
       pinchOn: round(pinchOn),
       pinchOff: round(pinchOff),
+      pinchIndexMin: round(pinchIndexMin),
       rotateDeadZone: round(rotateDeadZone, 4),
     };
 
@@ -231,6 +243,8 @@ export class GestureCalibration {
       fistMean: round(fistBase),
       pinchMedian: round(percentile(pinchRatios, 0.5)),
       pinchLow: round(pinchLow),
+      contactFrames: contactIndex.length,
+      pinchIndexMin: round(pinchIndexMin),
       openRatioLow: round(openRatioLow),
       moveFrames: moveSamples.length,
       stillJitter: round(rotateDeadZone, 4),
