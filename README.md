@@ -142,7 +142,7 @@ pnpm build
 └── vite.config.js
 ```
 
-> `node_modules/` 和 `dist/` 是开发依赖与构建缓存，本次已清理。需要继续开发时执行 `npm install`，构建时执行 `npm run build` 即可重新生成。
+> `node_modules/` 是开发依赖（已 gitignore，本机保留以便继续开发），`dist/` 是构建缓存（已清理）。需要重新构建时执行 `npm install && npm run build`。
 
 ---
 
