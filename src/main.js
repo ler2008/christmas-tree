@@ -4,6 +4,7 @@ import { ChristmasScene } from './core/scene.js';
 import { PhotoInteraction } from './core/PhotoInteraction.js';
 import { AudioManager, formatTime } from './core/audio.js';
 import { GestureController } from './core/GestureController.js';
+import { unmapAim } from './core/aim.js';
 
 const $ = (selector) => document.querySelector(selector);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -681,14 +682,27 @@ async function init() {
 
           const target = gallery.photos[Math.min(3, gallery.photos.length - 1)];
           const point = dev.ndcOf(target);
-          dev.hand(point.x, point.y, true);
-          dev.gesture({ type: 'grabstart', ndc: point });
+          // The aim gain means a ball on screen is reached with *less* hand
+          // travel: the test drives the hand at the inverse-mapped point, which
+          // is exactly what the user does.
+          const rawTarget = unmapAim(point);
+          dev.hand(rawTarget.x, rawTarget.y, true);
+          dev.gesture({ type: 'grabstart', ndc: rawTarget });
           await wait(140);
           state = dev.state();
           expect('pinching picks the ball under the hand', state.selected === target.id && state.aiming);
 
+          const widest = Math.max(
+            ...gallery.photos.map((photo) => Math.abs(unmapAim(dev.ndcOf(photo)).x)),
+          );
+          expect(
+            'every ball is reachable inside half a frame of hand travel',
+            widest <= 0.45,
+            `widest ball needs x=${widest.toFixed(2)} of the camera frame`,
+          );
+
           const other = gallery.photos[(gallery.photos.indexOf(target) + 2) % gallery.photos.length];
-          const otherPoint = dev.ndcOf(other);
+          const otherPoint = unmapAim(dev.ndcOf(other));
           dev.hand(otherPoint.x, otherPoint.y, true);
           await wait(360);
           state = dev.state();

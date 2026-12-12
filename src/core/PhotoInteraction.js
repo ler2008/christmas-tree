@@ -10,6 +10,7 @@ import {
   ringDelta,
   wallPose,
 } from './gallery-layout.js';
+import { remapAim } from './aim.js';
 
 const PHOTO_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -471,6 +472,9 @@ export class PhotoInteraction {
 
     this.raycaster = new THREE.Raycaster();
     this.handActive = false;
+    // `handRaw` is the hand as the camera sees it; `handNdc` is that point
+    // after the aim gain, which is what the cursor and the ball picker use.
+    this.handRaw = new THREE.Vector2();
     this.handNdc = new THREE.Vector2();
     this.smoothHand = new THREE.Vector2();
     this._hadHand = false;
@@ -1463,14 +1467,19 @@ export class PhotoInteraction {
    */
   beginAim(ndc) {
     if (!this.photos.length) return false;
-    const point = ndc ?? this.smoothHand;
+    // A gesture event carries the hand as the camera sees it; the picker works
+    // in screen space, so a caller-supplied point gets the aim gain too.
+    const point = ndc ? remapAim(ndc) : this.smoothHand;
 
     if (this.display === 'wall') {
       this.aiming = true;
       // The travel is measured from where the hand was when the pinch began, so
       // a slow drift cannot add up to a second photo later in the same pinch.
+      // It is measured on the hand itself, not on the amplified cursor: the
+      // aim gain makes pointing reach further, it does not make flipping
+      // twitchier.
       this.wallAim = {
-        anchorX: this.handActive ? this.handNdc.x : point.x,
+        anchorX: this.handActive ? this.handRaw.x : point.x,
         flipped: false,
       };
       // Refresh the hint: a pinch in the photo view means "flip one photo", not
@@ -1489,12 +1498,12 @@ export class PhotoInteraction {
 
   updateAim(ndc) {
     if (!this.aiming) return null;
-    const point = ndc ?? this.smoothHand;
+    const point = ndc ? remapAim(ndc) : this.smoothHand;
 
     if (this.display === 'wall') {
-      // The wall reads the unfiltered pinch point: the smoothed one lags the
+      // The wall reads the unfiltered hand point: the smoothed one lags the
       // hand by a frame or two, and that lag would be measured as travel.
-      const x = this.handActive ? this.handNdc.x : point.x;
+      const x = this.handActive ? this.handRaw.x : point.x;
       const flip = pinchFlip({
         flipped: this.wallAim.flipped,
         dx: x - this.wallAim.anchorX,
@@ -1613,10 +1622,13 @@ export class PhotoInteraction {
     // While pinching, the hand aims with the thumb/index contact point, not
     // with the (bent) index tip: measured on the recorded sessions, that point
     // is about twice as steady on screen.
-    const point = hand.pinching ? hand.aimNdc ?? hand.ndc : hand.ndc;
+    const raw = hand.pinching ? hand.aimNdc ?? hand.ndc : hand.ndc;
 
     if (active) {
-      this.handNdc.set(point?.x ?? 0, point?.y ?? 0);
+      this.handRaw.set(raw?.x ?? 0, raw?.y ?? 0);
+      // Aim gain: a shorter hand sweep crosses the whole cloud (see aim.js).
+      const point = remapAim(this.handRaw);
+      this.handNdc.set(point.x, point.y);
       if (!this._hadHand) {
         this.smoothHand.copy(this.handNdc);
         this._hadHand = true;
@@ -1670,7 +1682,9 @@ export class PhotoInteraction {
     const ballHit = this.display === 'drift' ? this.pickBall(this.smoothHand) : null;
     const meshHit = this.display === 'hanging' ? this.pickAtNdc(this.smoothHand) : null;
 
-    if (this.aiming) this.updateAim(this.smoothHand);
+    // `smoothHand` is already in screen space, so updateAim is called without a
+    // point: the aim gain must not be applied twice.
+    if (this.aiming) this.updateAim();
 
     this.hoveredId = ballHit?.id ?? meshHit?.photo?.id ?? null;
     this.hoverDistance = meshHit?.distance ?? 8.2;

@@ -42,6 +42,7 @@ const els = {
   start: document.getElementById('start'),
   practice: document.getElementById('practice'),
   spreadBtn: document.getElementById('spreadBtn'),
+  aimBtn: document.getElementById('aimBtn'),
   stop: document.getElementById('stop'),
   done: document.getElementById('done'),
   doneTitle: document.getElementById('doneTitle'),
@@ -247,6 +248,8 @@ function onResult(result, now) {
     pushPractice(now, f, landmarks);
   } else if (spread.active) {
     pushSpread(now, f, landmarks);
+  } else if (aimRange.active) {
+    pushAimRange(now, f, landmarks);
   }
 }
 
@@ -510,6 +513,173 @@ function endSpread() {
   save(dataset);
 }
 
+/* --------------------------- aim range ----------------------------------- */
+
+/*
+ * How far the hand can actually travel on screen.
+ *
+ * The aim cursor is an amplified copy of the hand's position (src/core/aim.js),
+ * and the amplification is only right if it is measured: the same 20 balls have
+ * to be reachable from the middle of the picture without leaning out of frame.
+ * This mode records the sweep in the two shapes that matter — open hand, and
+ * with the pinch held — plus a rested centre, and prints the gain the sweep
+ * implies.
+ */
+const AIM_LEAD_MS = 3000;
+const AIM_PHASES = [
+  { id: 'x-open', ms: 8000, label: '张开手掌 · 左右扫', hint: '手张开，慢慢从画面最左扫到最右，来回两三次' },
+  { id: 'x-pinch', ms: 8000, label: '捏住 · 左右扫', hint: '保持拇指食指捏住，慢慢左右扫，来回两三次' },
+  { id: 'y-pinch', ms: 8000, label: '捏住 · 上下扫', hint: '保持捏住，慢慢上下扫，来回两三次' },
+  { id: 'hold', ms: 3000, label: '捏住 · 停在中间', hint: '停在画面正中间停住，不要晃动' },
+];
+const AIM_TOTAL_MS = AIM_PHASES.reduce((sum, phase) => sum + phase.ms, 0);
+const AIM_TARGET_X = 0.75; // how far out the cloud's balls sit, in NDC
+const AIM_TARGET_Y = 0.55;
+const aimRange = { active: false, startedAt: 0, samples: [], phase: null, previous: null };
+
+function aimPhaseAt(elapsed) {
+  if (elapsed < 0) return null;
+  let cursor = 0;
+  for (const phase of AIM_PHASES) {
+    if (elapsed < cursor + phase.ms) return phase;
+    cursor += phase.ms;
+  }
+  return null;
+}
+
+function startAimRange() {
+  if (!landmarker || !stream || aimRange.active) return;
+  if (!audio) {
+    try {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+    } catch {
+      audio = null;
+    }
+  }
+  audio?.resume?.();
+  aimRange.active = true;
+  aimRange.startedAt = performance.now() + AIM_LEAD_MS;
+  aimRange.samples = [];
+  aimRange.phase = null;
+  aimRange.previous = null;
+  settle = makeSmoother();
+  els.start.classList.add('hidden');
+  els.practice.classList.add('hidden');
+  els.spreadBtn.classList.add('hidden');
+  els.aimBtn.classList.add('hidden');
+  els.stop.classList.remove('hidden');
+  els.done.classList.add('hidden');
+  els.roundTag.textContent = '瞄准范围';
+  els.stepLabel.textContent = '准备';
+  els.stepHint.classList.remove('hidden');
+  els.stepHint.textContent = '先把手放进画面，握住掌心的位置尽量别动';
+  els.bar.style.width = '0%';
+  cueRound();
+}
+
+function pushAimRange(now, f, landmarks) {
+  if (now < aimRange.startedAt) return;
+  const elapsed = now - aimRange.startedAt;
+  const phase = aimPhaseAt(elapsed);
+  if (!phase) return;
+  if (phase !== aimRange.phase) {
+    aimRange.phase = phase;
+    cueStep();
+  }
+
+  const flat = [];
+  for (const point of landmarks) flat.push(round4(point.x), round4(point.y), round4(point.z || 0));
+  aimRange.samples.push({
+    t: Math.round(elapsed),
+    phase: phase.id,
+    ndc: [round4(f.ndc.x), round4(f.ndc.y)],
+    pinchNdc: [round4(f.pinchNdc.x), round4(f.pinchNdc.y)],
+    pinch: round3(f.pinchRatio),
+    straightMean: round3(f.straightMean),
+    landmarks: flat,
+  });
+
+  els.stepLabel.textContent = phase.label;
+  els.stepHint.textContent = phase.hint;
+  els.countText.textContent =
+    `手的横向位置 ${f.ndc.x.toFixed(2)} · 捏合点 ${f.pinchNdc.x.toFixed(2)}, ${f.pinchNdc.y.toFixed(2)} · ` +
+    `${aimRange.samples.length} 帧`;
+  els.statusDot.className = `dot${f.ndc.x > -0.99 && f.ndc.x < 0.99 ? ' ok' : ''}`;
+}
+
+function tickAimRange(now) {
+  if (!aimRange.active) return;
+  const elapsed = now - aimRange.startedAt;
+  if (elapsed < 0) {
+    els.stepLabel.textContent = '准备';
+    els.countText.textContent = `${Math.ceil(-elapsed / 1000)} 秒后开始 · 手放进画面`;
+    els.bar.style.width = '0%';
+    return;
+  }
+  els.bar.style.width = `${Math.min(100, (elapsed / AIM_TOTAL_MS) * 100).toFixed(1)}%`;
+  if (elapsed >= AIM_TOTAL_MS) endAimRange();
+}
+
+function percentiles(values, q) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))];
+}
+
+function endAimRange() {
+  if (!aimRange.active) return;
+  aimRange.active = false;
+  cueDone();
+
+  const phase = (id) => aimRange.samples.filter((sample) => sample.phase === id);
+  const xOpen = phase('x-open').map((sample) => sample.ndc[0]);
+  const xPinch = phase('x-pinch').map((sample) => sample.pinchNdc[0]);
+  const yPinch = phase('y-pinch').map((sample) => sample.pinchNdc[1]);
+  const hold = phase('hold');
+
+  const originX = percentiles(hold.map((sample) => sample.pinchNdc[0]), 0.5);
+  const originY = percentiles(hold.map((sample) => sample.pinchNdc[1]), 0.5);
+  const reach = (values, origin) =>
+    Math.max(Math.abs(percentiles(values, 0.95) - origin), Math.abs(origin - percentiles(values, 0.05)));
+
+  const reachX = Math.max(0.1, reach(xPinch.length ? xPinch : xOpen, originX));
+  const reachY = Math.max(0.1, reach(yPinch, originY));
+  const gainX = Math.min(4, Math.max(1, AIM_TARGET_X / reachX));
+  const gainY = Math.min(4, Math.max(1, AIM_TARGET_Y / reachY));
+  const gain = Math.min(4, Math.max(1, (gainX + gainY) / 2));
+
+  const summary = {
+    origin: { x: round3(originX), y: round3(originY) },
+    reach: { x: round3(reachX), y: round3(reachY) },
+    openReachX: round3(reach(xOpen, percentiles(xOpen, 0.5))),
+    suggested: { gainX: round3(gainX), gainY: round3(gainY), gain: round3(gain) },
+    frames: aimRange.samples.length,
+  };
+
+  const dataset = {
+    app: 'noel-gesture-dataset',
+    version: 2,
+    kind: 'aim-range',
+    createdAt: new Date().toISOString(),
+    userAgent: navigator.userAgent,
+    video: session.video,
+    collector: {
+      detectIntervalMs: DETECT_INTERVAL_MS,
+      leadMs: AIM_LEAD_MS,
+      phases: AIM_PHASES.map((phase) => ({ id: phase.id, ms: phase.ms })),
+      targets: { x: AIM_TARGET_X, y: AIM_TARGET_Y },
+    },
+    aim: { ...summary, samples: aimRange.samples },
+  };
+
+  els.roundTag.textContent = '瞄准范围已记录';
+  els.stepLabel.textContent = `放大倍数 ≈ ${gain.toFixed(2)}`;
+  els.stepHint.classList.remove('hidden');
+  els.stepHint.textContent =
+    `横向扫幅 ${reachX.toFixed(2)} NDC · 纵向 ${reachY.toFixed(2)} · 掌心位 ${originX.toFixed(2)}, ${originY.toFixed(2)}`;
+  save(dataset);
+}
+
 /* ------------------------------ phases ------------------------------------ */
 
 function startSession() {
@@ -633,7 +803,12 @@ function finishSession() {
 }
 
 async function save(dataset) {
-  const frames = dataset.collector?.frames ?? dataset.practice?.frames ?? dataset.spread?.frames ?? 0;
+  const frames =
+    dataset.collector?.frames ??
+    dataset.practice?.frames ??
+    dataset.spread?.frames ??
+    dataset.aim?.frames ??
+    0;
   try {
     const res = await fetch('/__capture', {
       method: 'POST',
@@ -659,6 +834,12 @@ function describe(dataset, frames) {
   if (dataset.kind === 'spread-practice') {
     return `分开练习 · 共 ${frames} 帧 · 指尖最远 ${dataset.spread.max}`;
   }
+  if (dataset.kind === 'aim-range') {
+    return (
+      `瞄准范围 · 共 ${frames} 帧 · 横向扫幅 ${dataset.aim.reach.x} NDC · ` +
+      `放大倍数建议 ${dataset.aim.suggested.gain}`
+    );
+  }
   return `${dataset.rounds?.length || 0} 轮 · 共 ${frames} 帧已写入服务器`;
 }
 
@@ -676,6 +857,10 @@ function showDone(title, path, needsDownload = false) {
 }
 
 function stopEarly() {
+  if (aimRange.active) {
+    endAimRange();
+    return;
+  }
   if (spread.active) {
     endSpread();
     return;
@@ -807,6 +992,7 @@ function loop() {
   tickPhases(now);
   tickPractice(now);
   tickSpread(now);
+  tickAimRange(now);
   if (!landmarker || !els.video.videoWidth || els.video.readyState < 2) return;
   if (now - lastDetect < DETECT_INTERVAL_MS) return;
   if (els.video.currentTime === lastVideoTime) return;
@@ -859,19 +1045,25 @@ async function boot() {
   els.start.disabled = false;
   els.practice.disabled = false;
   els.spreadBtn.disabled = false;
+  els.aimBtn.disabled = false;
   running = true;
   requestAnimationFrame(loop);
 
   // `?spread=1` starts the spread recording on its own, so the only thing left
   // to do in front of the camera is perform the gesture.
-  if (new URLSearchParams(location.search).has('spread')) {
+  const query = new URLSearchParams(location.search);
+  if (query.has('spread')) {
     window.setTimeout(startSpread, 600);
+  }
+  if (query.has('aim')) {
+    window.setTimeout(startAimRange, 600);
   }
 }
 
 els.start.addEventListener('click', startSession);
 els.practice.addEventListener('click', startPractice);
 els.spreadBtn.addEventListener('click', startSpread);
+els.aimBtn.addEventListener('click', startAimRange);
 els.stop.addEventListener('click', stopEarly);
 window.__collectorStatus = () => ({
   model: Boolean(landmarker),

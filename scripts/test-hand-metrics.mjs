@@ -30,6 +30,7 @@ import {
   ringDelta,
   wallPose,
 } from '../src/core/gallery-layout.js';
+import { AIM_GAIN, remapAim, unmapAim } from '../src/core/aim.js';
 
 const TAU = Math.PI * 2;
 
@@ -876,6 +877,33 @@ check('coming back inside a spent pinch does not undo it', flipSpentBack.directi
 check(
   'a fresh pinch is able to flip again',
   pinchFlip({ flipped: false, dx: -0.2 }).direction === -1,
+);
+
+/*
+ * The aim map. Recorded hand sweeps (scripts/aim-range.mjs) cover 0.72–0.81 NDC
+ * of the camera picture, while the cloud of balls reaches ±0.72 NDC of the
+ * screen — so a 1:1 map strands the outer balls. The gain is what makes a
+ * comfortable hand sweep cross the whole cloud.
+ */
+const aimIdentity = remapAim({ x: 0.2, y: -0.3 }, { gain: 1 });
+const aimGained = remapAim({ x: 0.2, y: 0 });
+const aimClamped = remapAim({ x: 0.9, y: -0.9 });
+const aimShifted = remapAim({ x: 0.1, y: 0.1 }, { gain: 2, originX: 0.1, originY: 0.1 });
+const aimRoundTrip = unmapAim(remapAim({ x: 0.37, y: -0.21 }));
+check('gain 1 leaves the aim point where it was', aimIdentity.x === 0.2 && aimIdentity.y === -0.3);
+check('the centre of the picture stays the centre', remapAim({ x: 0, y: 0 }).x === 0);
+check('aiming is amplified', Math.abs(aimGained.x - 0.2 * AIM_GAIN) < 1e-9, `${aimGained.x}`);
+check('an over-swept hand parks at the edge instead of wrapping', aimClamped.x === 1 && aimClamped.y === -1);
+check('the origin is where the hand maps to the centre', aimShifted.x === 0 && aimShifted.y === 0);
+check(
+  'a small hand sweep crosses the whole cloud',
+  remapAim({ x: 0.45, y: 0 }).x >= 0.72 && remapAim({ x: 0.45, y: 0 }).x > 0.45,
+  `hand 0.45 → ${remapAim({ x: 0.45, y: 0 }).x.toFixed(2)} NDC (cloud edge 0.72)`,
+);
+check('the shipped gain stays in a usable range', AIM_GAIN >= 1.5 && AIM_GAIN <= 3.5, `${AIM_GAIN}`);
+check(
+  'unmapAim is the inverse of remapAim',
+  Math.abs(aimRoundTrip.x - 0.37) < 1e-9 && Math.abs(aimRoundTrip.y + 0.21) < 1e-9,
 );
 
 /*

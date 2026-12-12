@@ -290,6 +290,85 @@ function loadSessions() {
 }
 
 const args = process.argv.slice(2);
+
+/*
+ * `--timeline [file]` prints one free-form take second by second, with the
+ * machine's own reading next to it. It is the bridge between "what I did" and
+ * the numbers: the person who recorded the take can point at a time range and
+ * say what the gesture was, and the table shows what the pipeline made of it.
+ */
+function printBucket(slot, rows, events) {
+  const mean = (pick) => rows.reduce((sum, row) => sum + pick(row), 0) / rows.length;
+  const pinching = rows.filter((row) => row.pinching).length / rows.length;
+  const here = events.filter(
+    (event) =>
+      event.type !== 'scatter' &&
+      event.type !== 'gather' &&
+      slot === Math.floor(event.at / 1000),
+  );
+  console.log(
+    [
+      String(slot).padStart(4),
+      (pinching > 0.5 ? 'PINCH' : '  -  ').padStart(7),
+      mean((row) => row.pinchRatio).toFixed(2).padStart(7),
+      mean((row) => row.straightMin).toFixed(2).padStart(6),
+      (rows[rows.length - 1].state || 'NONE').padStart(7),
+      here.map((event) => event.type).join(','),
+    ].join('  '),
+  );
+}
+
+function runTimeline(file) {
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const aspect = data.video?.aspect ?? 4 / 3;
+  const { rows, events } = replay(data.free.samples, SCHEMES.current, aspect);
+  const marks = data.free.markers || [];
+
+  console.log(
+    `${path.basename(file)} · ${data.free.frames} frames · ${(data.free.durationMs / 1000).toFixed(1)} s`,
+  );
+  console.log(
+    `markers: ${marks.map((mark) => `${mark.label}@${(mark.t / 1000).toFixed(2)}s`).join('  ') || '(none)'}`,
+  );
+  console.log('\nt(s)   pinch   ratio   open   state   event');
+
+  const buckets = new Map();
+  for (const row of rows) {
+    const slot = Math.floor(row.now / 1000);
+    if (!buckets.has(slot)) buckets.set(slot, []);
+    buckets.get(slot).push(row);
+  }
+  const last = Math.max(...buckets.keys());
+  for (let slot = 0; slot <= last; slot += 1) {
+    for (const mark of marks.filter((item) => Math.floor(item.t / 1000) === slot)) {
+      console.log(`---- ${mark.label} @ ${(mark.t / 1000).toFixed(2)} s`);
+    }
+    const group = buckets.get(slot);
+    if (group?.length) printBucket(slot, group, events);
+  }
+}
+
+const timelineIndex = args.indexOf('--timeline');
+if (timelineIndex >= 0) {
+  const explicit = args[timelineIndex + 1];
+  const dir = path.join(HERE, '..', 'captures');
+  const newestFree = fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => ({ name, time: fs.statSync(path.join(dir, name)).mtimeMs }))
+    .sort((a, b) => b.time - a.time)
+    .map(({ name }) => path.join(dir, name))
+    .find((candidate) => JSON.parse(fs.readFileSync(candidate, 'utf8')).kind === 'free-session');
+
+  const file = explicit || newestFree;
+  if (!file || !fs.existsSync(file)) {
+    console.log('no free-session capture found');
+    process.exit(0);
+  }
+  runTimeline(file);
+  process.exit(0);
+}
+
 const sessions = loadSessions();
 
 if (!sessions.length) {
