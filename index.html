@@ -118,7 +118,7 @@
     </main>
 
     <div class="hintbar" aria-hidden="true">
-      <span>拖动旋转</span><i></i><span>滚轮缩放</span><i></i><span>点击相框凝视</span>
+      <span>拖动旋转</span><i></i><span>滚轮缩放</span><i></i><span>S 打散</span><i></i><span>E 展开照片</span>
     </div>
 
     <section class="music-dock" id="musicDock" aria-label="背景音乐">
@@ -194,7 +194,7 @@
         <span id="gestureFps">15 FPS</span>
       </div>
       <div class="camera-tips" aria-hidden="true">
-        <span>✋ 打散</span><span>✊ 合拢</span><span>🤏 看照片</span><span>↔ 移动旋转</span>
+        <span>✋ 打散</span><span>✊ 合拢</span><span>🤏 选照片</span><span>🖐 分开展开</span>
       </div>
       <div class="calib-panel" id="calibPanel" hidden>
         <div class="calib-card" role="group" aria-label="手势校准">
@@ -245,6 +245,14 @@
     <div class="focus-ui" id="focusUi" hidden>
       <div class="focus-index"><span id="focusNumber">01</span><span id="focusMeta">/ 04 · 凝望中</span></div>
       <button class="focus-exit" id="exitFocus" type="button">返回 <kbd>Esc</kbd></button>
+    </div>
+
+    <div class="picker-hud" id="pickerHud" aria-live="polite">
+      <span class="picker-count"><b id="pickerNumber">01</b><span id="pickerTotal">/ 20</span></span>
+      <span class="picker-body">
+        <b id="pickerName">回忆</b>
+        <small id="pickerTip">捏合选择 · 分开展开</small>
+      </span>
     </div>
 
     <div class="drop-hint" id="dropHint" aria-hidden="true">

@@ -41,6 +41,7 @@ const els = {
   frames: document.getElementById('frames'),
   start: document.getElementById('start'),
   practice: document.getElementById('practice'),
+  spreadBtn: document.getElementById('spreadBtn'),
   stop: document.getElementById('stop'),
   done: document.getElementById('done'),
   doneTitle: document.getElementById('doneTitle'),
@@ -244,6 +245,8 @@ function onResult(result, now) {
     els.frames.textContent = `第 ${session.roundIndex + 1}/${ROUNDS.length} 轮 · 已记录 ${session.cal.samples.length} 帧 · 识别率 ${detectAttempts ? Math.round((detectHits / detectAttempts) * 100) : 0}%`;
   } else if (practice.active) {
     pushPractice(now, f, landmarks);
+  } else if (spread.active) {
+    pushSpread(now, f, landmarks);
   }
 }
 
@@ -353,6 +356,157 @@ function endPractice() {
   els.stepHint.textContent = greens
     ? `${greens} 帧达到 ${PRACTICE_TARGET}，最低 ${practice.min.toFixed(2)}`
     : `最低只到 ${practice.min.toFixed(2)}，把拇指和食指指尖真的贴在一起再试`;
+  save(dataset);
+}
+
+/* --------------------------- spread practice ------------------------------ */
+
+/*
+ * The new "分开" action is a release: thumb and index tips come apart and the
+ * index stays extended. Two things need measuring on a real hand that no static
+ * pose can answer: how far the tips actually travel, and how fast. So this mode
+ * alternates a held pinch with an open spread, four times, and labels every
+ * frame with the phase it belongs to.
+ */
+const SPREAD_LEAD_MS = 3000;
+const SPREAD_PINCH_MS = 2400;
+const SPREAD_OPEN_MS = 2400;
+const SPREAD_CYCLES = 4;
+const SPREAD_PINCH_TARGET = 0.5;
+const SPREAD_OPEN_TARGET = 1.0;
+const SPREAD_CYCLE_MS = SPREAD_PINCH_MS + SPREAD_OPEN_MS;
+const SPREAD_TOTAL_MS = SPREAD_CYCLE_MS * SPREAD_CYCLES;
+const spread = { active: false, startedAt: 0, samples: [], expect: 'pinch', min: 9, max: 0 };
+
+function spreadPhaseAt(elapsed) {
+  if (elapsed < 0 || elapsed >= SPREAD_TOTAL_MS) return null;
+  return elapsed % SPREAD_CYCLE_MS < SPREAD_PINCH_MS ? 'pinch' : 'open';
+}
+
+function startSpread() {
+  if (!landmarker || !stream) return;
+  if (!audio) {
+    try {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+    } catch {
+      audio = null;
+    }
+  }
+  audio?.resume?.();
+  spread.active = true;
+  spread.startedAt = performance.now() + SPREAD_LEAD_MS;
+  spread.samples = [];
+  spread.expect = 'pinch';
+  spread.min = 9;
+  spread.max = 0;
+  settle = makeSmoother();
+  els.start.classList.add('hidden');
+  els.practice.classList.add('hidden');
+  els.spreadBtn.classList.add('hidden');
+  els.stop.classList.remove('hidden');
+  els.done.classList.add('hidden');
+  els.roundTag.textContent = '分开练习';
+  els.stepLabel.textContent = '准备';
+  els.stepHint.classList.remove('hidden');
+  els.stepHint.textContent = '先捏住，再张开：拇指和食指指尖贴紧 → 分开发散，重复 4 次';
+  els.bar.style.width = '0%';
+  cueRound();
+}
+
+function pushSpread(now, f, landmarks) {
+  if (now < spread.startedAt) return;
+  const elapsed = now - spread.startedAt;
+  const phase = spreadPhaseAt(elapsed);
+  if (!phase) return;
+
+  if (phase !== spread.expect) {
+    spread.expect = phase;
+    cueStep();
+  }
+
+  const green =
+    phase === 'pinch' ? f.pinchRatio <= SPREAD_PINCH_TARGET : f.pinchRatio >= SPREAD_OPEN_TARGET;
+  spread.min = Math.min(spread.min, f.pinchRatio);
+  spread.max = Math.max(spread.max, f.pinchRatio);
+
+  const flat = [];
+  for (const p of landmarks) flat.push(round4(p.x), round4(p.y), round4(p.z || 0));
+  spread.samples.push({
+    t: Math.round(now - spread.startedAt),
+    phase,
+    green,
+    straight: [round3(f.index), round3(f.middle), round3(f.ring), round3(f.pinky)],
+    straightMean: round3(f.straightMean),
+    straightMin: round3(f.straightMin),
+    straightMax: round3(f.straightMax),
+    thumb: round3(f.thumb),
+    thumbReach: round3(f.thumbReach),
+    pinch: round3(f.pinchRatio),
+    pinchReach: round3(f.pinchReach),
+    palm: round4(f.palmWidth),
+    facing: round3(f.facing),
+    palmX: round4(f.palmX),
+    landmarks: flat,
+  });
+
+  const cycle = Math.floor(elapsed / SPREAD_CYCLE_MS) + 1;
+  if (phase === 'pinch') {
+    els.stepLabel.textContent = green ? '捏合 ✓ 保持' : '捏合 · 指尖贴住';
+    els.countText.textContent = `第 ${cycle}/${SPREAD_CYCLES} 次 · 指尖距离 ${f.pinchRatio.toFixed(2)} · 目标 ≤ ${SPREAD_PINCH_TARGET}`;
+  } else {
+    els.stepLabel.textContent = green ? '分开 ✓ 到位' : '分开 · 拇指食指张开';
+    els.countText.textContent = `第 ${cycle}/${SPREAD_CYCLES} 次 · 指尖距离 ${f.pinchRatio.toFixed(2)} · 目标 ≥ ${SPREAD_OPEN_TARGET}`;
+  }
+  els.statusDot.className = `dot${green ? ' ok' : ''}`;
+}
+
+function tickSpread(now) {
+  if (!spread.active) return;
+  const elapsed = now - spread.startedAt;
+  if (elapsed < 0) {
+    els.stepLabel.textContent = '准备';
+    els.countText.textContent = `${Math.ceil(-elapsed / 1000)} 秒后开始 · 先捏住指尖`;
+    els.bar.style.width = '0%';
+    return;
+  }
+  els.bar.style.width = `${Math.min(100, (elapsed / SPREAD_TOTAL_MS) * 100).toFixed(1)}%`;
+  if (elapsed >= SPREAD_TOTAL_MS) endSpread();
+}
+
+function endSpread() {
+  if (!spread.active) return;
+  spread.active = false;
+  cueDone();
+  const dataset = {
+    app: 'noel-gesture-dataset',
+    version: 1,
+    kind: 'spread-practice',
+    createdAt: new Date().toISOString(),
+    userAgent: navigator.userAgent,
+    video: session.video,
+    collector: {
+      detectIntervalMs: DETECT_INTERVAL_MS,
+      emaAlpha: EMA_ALPHA,
+      durationMs: SPREAD_TOTAL_MS,
+      cycles: SPREAD_CYCLES,
+      pinchMs: SPREAD_PINCH_MS,
+      openMs: SPREAD_OPEN_MS,
+      leadMs: SPREAD_LEAD_MS,
+    },
+    spread: {
+      pinchTarget: SPREAD_PINCH_TARGET,
+      openTarget: SPREAD_OPEN_TARGET,
+      frames: spread.samples.length,
+      greenFrames: spread.samples.filter((s) => s.green).length,
+      min: round3(spread.min),
+      max: round3(spread.max),
+      samples: spread.samples,
+    },
+  };
+  els.roundTag.textContent = '练习结束';
+  els.stepLabel.textContent = '分开练习完成';
+  els.stepHint.classList.remove('hidden');
+  els.stepHint.textContent = `${spread.samples.length} 帧 · 指尖最远 ${spread.max.toFixed(2)} · 最近 ${spread.min.toFixed(2)}`;
   save(dataset);
 }
 
@@ -479,7 +633,7 @@ function finishSession() {
 }
 
 async function save(dataset) {
-  const frames = dataset.collector?.frames ?? dataset.practice?.frames ?? 0;
+  const frames = dataset.collector?.frames ?? dataset.practice?.frames ?? dataset.spread?.frames ?? 0;
   try {
     const res = await fetch('/__capture', {
       method: 'POST',
@@ -502,6 +656,9 @@ function describe(dataset, frames) {
   if (dataset.kind === 'pinch-practice') {
     return `捏合练习 · 共 ${frames} 帧，其中 ${dataset.practice.greenFrames} 帧达标`;
   }
+  if (dataset.kind === 'spread-practice') {
+    return `分开练习 · 共 ${frames} 帧 · 指尖最远 ${dataset.spread.max}`;
+  }
   return `${dataset.rounds?.length || 0} 轮 · 共 ${frames} 帧已写入服务器`;
 }
 
@@ -519,6 +676,10 @@ function showDone(title, path, needsDownload = false) {
 }
 
 function stopEarly() {
+  if (spread.active) {
+    endSpread();
+    return;
+  }
   if (practice.active) {
     endPractice();
     return;
@@ -645,6 +806,7 @@ function loop() {
   const now = performance.now();
   tickPhases(now);
   tickPractice(now);
+  tickSpread(now);
   if (!landmarker || !els.video.videoWidth || els.video.readyState < 2) return;
   if (now - lastDetect < DETECT_INTERVAL_MS) return;
   if (els.video.currentTime === lastVideoTime) return;
@@ -696,12 +858,20 @@ async function boot() {
   els.stepHint.textContent = '共 3 轮 × 5 个动作，每个动作先有 1.5 秒准备停顿，约 100 秒';
   els.start.disabled = false;
   els.practice.disabled = false;
+  els.spreadBtn.disabled = false;
   running = true;
   requestAnimationFrame(loop);
+
+  // `?spread=1` starts the spread recording on its own, so the only thing left
+  // to do in front of the camera is perform the gesture.
+  if (new URLSearchParams(location.search).has('spread')) {
+    window.setTimeout(startSpread, 600);
+  }
 }
 
 els.start.addEventListener('click', startSession);
 els.practice.addEventListener('click', startPractice);
+els.spreadBtn.addEventListener('click', startSpread);
 els.stop.addEventListener('click', stopEarly);
 window.__collectorStatus = () => ({
   model: Boolean(landmarker),

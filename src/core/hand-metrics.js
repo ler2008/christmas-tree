@@ -60,8 +60,16 @@ export const DEFAULT_THRESHOLDS = {
   pinchIndexMin: 0.7,
   pinchConfirmFrames: 2,
   pinchReleaseFrames: 3,
+  // "分开": after a pinch is released the tips must travel a long way apart
+  // while the index stays extended. The window is how long we keep watching
+  // for that distance before calling it a plain release.
+  spreadMin: 1.0,
+  spreadIndexMin: 0.72,
+  spreadHoldMinMs: 160,
+  spreadWindowMs: 340,
   stateFrames: 3,
   stateMinDwellMs: 220,
+  stateMinConfidence: 0.4,
   rotateDeadZone: 0.004,
   rotateGain: 0.9,
 };
@@ -219,6 +227,45 @@ export function isPinchContact(features, thresholds = DEFAULT_THRESHOLDS) {
   if (features.pinchRatio > thresholds.pinchOn) return false;
   const index = features.fingers?.index?.straight;
   return Number.isFinite(index) ? index >= thresholds.pinchIndexMin : true;
+}
+
+/**
+ * "分开": thumb and index pulled apart on purpose.
+ *
+ * Same hand, same webcam, same metric (tip distance in palm widths):
+ *
+ *   open / spread hand   1.75 .. 2.08   (two sessions, p05 .. max)
+ *   fist                 0.21 .. 0.43
+ *   held pinch           0.21 .. 0.35
+ *   deliberate spread    1.31 .. 1.94   (four practice cycles, reached ~50 ms
+ *                                        after the fingers start to open)
+ *
+ * A plain *release* only has to cross 0.60, so 1.00 sits a full palm width
+ * beyond it: letting go of a pinch cannot reach it by accident, an open hand
+ * clears it by ~0.75. The index gate mirrors the pinch's, because a fist also
+ * throws its tips far apart — it is the *extended index* that says "open",
+ * not the distance alone.
+ */
+export function isSpreadFrame(features, thresholds = DEFAULT_THRESHOLDS) {
+  if (!features || !Number.isFinite(features.pinchRatio)) return false;
+  if (features.pinchRatio < thresholds.spreadMin) return false;
+  const index = features.fingers?.index?.straight;
+  return Number.isFinite(index) ? index >= thresholds.spreadIndexMin : true;
+}
+
+/**
+ * Was a released pinch a deliberate "分开"?
+ *
+ * `peak` is the largest tip distance seen inside the observation window after
+ * the release, `index` the index straightness at that peak. Hold time is part
+ * of the rule: a pinch shorter than a blink is a mis-detection, and nothing
+ * should bloom because of it.
+ */
+export function spreadVerdict({ holdMs = 0, peak = 0, index = 1 } = {}, thresholds = DEFAULT_THRESHOLDS) {
+  if (!(holdMs >= thresholds.spreadHoldMinMs)) return { spread: false, reason: 'short-hold' };
+  if (!(peak >= thresholds.spreadMin)) return { spread: false, reason: 'not-open' };
+  if (!(index >= thresholds.spreadIndexMin)) return { spread: false, reason: 'curled' };
+  return { spread: true, reason: 'ok', margin: peak - thresholds.spreadMin };
 }
 
 /**

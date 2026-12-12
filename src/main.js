@@ -1,4 +1,5 @@
 import './styles.css';
+import { CONFIG } from './config.js';
 import { ChristmasScene } from './core/scene.js';
 import { PhotoInteraction } from './core/PhotoInteraction.js';
 import { AudioManager, formatTime } from './core/audio.js';
@@ -51,6 +52,11 @@ const dom = {
   focusNumber: $('#focusNumber'),
   focusMeta: $('#focusMeta'),
   exitFocus: $('#exitFocus'),
+  pickerHud: $('#pickerHud'),
+  pickerNumber: $('#pickerNumber'),
+  pickerTotal: $('#pickerTotal'),
+  pickerName: $('#pickerName'),
+  pickerTip: $('#pickerTip'),
   dropHint: $('#dropHint'),
   toast: $('#toast'),
 };
@@ -62,7 +68,10 @@ const uiState = {
   toastTimer: 0,
   lastHoverCheck: 0,
   demoTipShown: false,
-  lastGrabMissAt: 0,
+  lastPinchHintAt: 0,
+  // A pinch that folds the wall produces the same release as the "分开"
+  // gesture; for a moment afterwards the release must not bloom it again.
+  suppressSpreadUntil: 0,
 };
 
 let calibRun = 0;
@@ -92,6 +101,19 @@ function setFocusUi(active, index = 0, total = 0, label = '凝望中') {
     dom.focusNumber.textContent = paddedIndex;
     dom.focusMeta.textContent = `/ ${paddedTotal} · ${label}`;
   }
+}
+
+/**
+ * The picker HUD is the only feedback for the hand while the photos are loose
+ * in the cloud: which bauble is selected, and what the hand can do next.
+ */
+function setPickerHud(active, { index = 0, total = 0, name = '', tip = '' } = {}) {
+  dom.pickerHud.classList.toggle('is-visible', Boolean(active));
+  if (!active) return;
+  dom.pickerNumber.textContent = String(index + 1).padStart(2, '0');
+  dom.pickerTotal.textContent = `/ ${total}`;
+  dom.pickerName.textContent = name || '回忆';
+  dom.pickerTip.textContent = tip;
 }
 
 function setMemoryCount(state) {
@@ -147,7 +169,7 @@ async function enableGestures() {
     await gesture.enable();
     uiState.cameraOpen = true;
     closePermHelp();
-    showToast('手势已开启 · 张手打散 / 握拳合拢 / 移动旋转 / 捏合看照片', 4600);
+    showToast('手势已开启 · 张手打散 / 握拳合拢 / 捏合选照片 / 分开展开', 5200);
   } catch (error) {
     console.error(error);
     uiState.cameraOpen = false;
@@ -287,6 +309,7 @@ function closeGestures() {
   if (gesture.calibration?.active) gesture.cancelCalibration();
   dom.calibPanel.hidden = true;
   gesture.disable();
+  gallery?.endAim();
   uiState.cameraOpen = false;
   uiState.cameraRequested = false;
   dom.cameraPanel.hidden = true;
@@ -300,42 +323,89 @@ function closeGestures() {
 function handleGesture(event) {
   if (!event) return;
   const now = performance.now();
-
-  if (event.type === 'grabend') {
-    gallery.endGrab();
-    return;
-  }
-
-  // While a memory is held, dragging owns the interaction. Mode switches and
-  // other gestures are deliberately ignored until the pinch is released.
-  if (gallery.isGrabbing) return;
+  const scattered = scene.tree.mode === 'scatter';
+  const display = gallery.display;
 
   switch (event.type) {
     case 'rotate':
-      scene.addHandRotation(event.deltaX);
+      // With the photo wall open the same hand motion slides through the
+      // carousel instead of spinning the tree behind it.
+      if (display === 'wall') gallery.rotateWall(event.deltaX * CONFIG.gestures.wallSensitivity);
+      else scene.addHandRotation(event.deltaX);
       break;
+
     case 'scatter':
-      if (scene.tree.mode !== 'scatter') {
+      if (!scattered) {
         scene.tree.setMode('scatter');
-        showToast('打散 · 粒子变成星尘，移动手掌继续旋转', 2600);
+        showToast('打散 · 小球带着照片混进星尘 · 捏合选一张，分开就展开', 3600);
       }
       break;
+
     case 'gather':
-      if (scene.tree.mode !== 'tree') {
+      if (scattered) {
         scene.tree.setMode('tree');
-        showToast('合拢 · 星尘重新聚成圣诞树', 2400);
+        showToast('合拢 · 星尘和照片重新回到树上', 2600);
       }
       break;
-    case 'grabstart': {
-      const grabbed = gallery.beginGrab(event.ndc);
-      if (!grabbed && now - uiState.lastGrabMissAt > 2600) {
-        uiState.lastGrabMissAt = now;
-        showToast('把食指光标放到金色小球上，再捏合打开', 2800);
+
+    case 'grabstart':
+      if (!scattered) {
+        if (now - uiState.lastPinchHintAt > 4200) {
+          uiState.lastPinchHintAt = now;
+          showToast('先张开手掌把树打散，再捏合选照片', 3000);
+        }
+        break;
+      }
+      if (display === 'wall') {
+        // 捏合 → 照片收成小球
+        gallery.collapseWall();
+        uiState.suppressSpreadUntil = now + 1000;
+        showToast('收拢 · 照片变回小球', 1900);
+      } else {
+        gallery.beginAim(event.ndc);
       }
       break;
-    }
+
+    case 'spread':
+      if (!scattered || now < uiState.suppressSpreadUntil) break;
+      if (display === 'drift' && gallery.expandWall()) {
+        showToast('分开 · 照片展开 · 移动手掌换一张', 2600);
+      }
+      break;
+
+    case 'grabend':
+      gallery.endAim();
+      break;
+
     default:
       break;
+  }
+}
+
+/**
+ * Keyboard twins of the two particle gestures, so the same flow can be tried
+ * without a camera: S scatters/gathers, E blooms the photos or folds them back.
+ */
+function toggleScatter() {
+  if (!scene) return;
+  const next = scene.tree.mode === 'scatter' ? 'tree' : 'scatter';
+  scene.tree.setMode(next);
+  showToast(next === 'scatter' ? '打散 · 按 E 把照片展开' : '合拢 · 照片重新挂回树上', 2000);
+}
+
+function toggleWall() {
+  if (!gallery) return;
+  gallery.syncDisplay();
+  if (gallery.display === 'hanging') {
+    showToast('先打散（S），再展开照片', 2000);
+    return;
+  }
+  if (gallery.display === 'wall') {
+    gallery.collapseWall();
+    showToast('收拢 · 照片变回小球', 1800);
+  } else {
+    gallery.expandWall();
+    showToast('分开 · 照片展开 · 方向键换一张', 2200);
   }
 }
 
@@ -393,13 +463,20 @@ function bindEvents() {
   });
 
   dom.exitFocus.addEventListener('click', () => {
-    if (gallery.isGrabbing) gallery.endGrab();
-    else gallery.clearFocus();
+    gallery.clearFocus();
   });
 
   dom.stage.addEventListener('click', (event) => {
-    if (scene.dragMoved > 4 || gallery.isGrabbing) return;
+    if (scene.dragMoved > 4) return;
     const id = scene.pickPhoto(event.clientX, event.clientY);
+    if (gallery.display === 'wall') {
+      if (id) gallery.centerWall(id);
+      return;
+    }
+    if (gallery.display === 'drift') {
+      if (id) gallery.setSelected(id, 'click');
+      return;
+    }
     if (id) gallery.focus(id);
     else gallery.clearFocus();
   });
@@ -415,9 +492,24 @@ function bindEvents() {
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if (!dom.permHelp.hidden) closePermHelp();
-      else if (gallery.isGrabbing) gallery.endGrab();
+      else if (gallery.display === 'wall') gallery.collapseWall();
       else if (gallery.getState().focused) gallery.clearFocus();
       else if (uiState.cameraOpen) closeGestures();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === 's') {
+      toggleScatter();
+      return;
+    }
+    if (key === 'e') {
+      toggleWall();
+      return;
+    }
+    if (gallery.display === 'wall' && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+      event.preventDefault();
+      gallery.rotateWall(event.key === 'ArrowRight' ? 1 : -1);
     }
   });
 
@@ -482,13 +574,19 @@ async function init() {
     gallery = new PhotoInteraction({
       scene,
       onFocusChange: (active, index, total) => setFocusUi(active, index, total),
-      onGrabChange: (active, photo) => {
-        if (active && photo) {
-          const index = gallery.photos.indexOf(photo);
-          setFocusUi(true, index, gallery.photos.length, '捏合中');
-        } else {
-          setFocusUi(false);
+      onSelect: (active, index, total, photo) => {
+        const wall = gallery.display === 'wall';
+        dom.body.classList.toggle('is-wall', wall);
+        if (!active) {
+          setPickerHud(false);
+          return;
         }
+        const tip = wall
+          ? '捏合收回小球 · 移动换照片'
+          : gallery.isAiming
+            ? '松开手指 · 展开照片'
+            : '捏合选择 · 分开展开';
+        setPickerHud(true, { index, total, name: photo.name, tip });
       },
       onCountChange: setMemoryCount,
     });
@@ -506,6 +604,24 @@ async function init() {
     dom.volume.value = String(Math.round(audio.audio.volume * 100));
 
     await gallery.addDemoPhotos();
+
+    // Dev-only: `?demoPhotos` fills the gallery from captures/photos so the
+    // 20-ball cloud and the photo wall can be checked without touching the
+    // user's own files. `import.meta.env.DEV` is replaced by `false` in a
+    // production build, so none of this ships.
+    if (import.meta.env.DEV && new URLSearchParams(location.search).has('demoPhotos')) {
+      const files = [];
+      for (let i = 1; i <= 20; i += 1) {
+        const name = `memory-${String(i).padStart(2, '0')}.jpg`;
+        const url = new URL(`../captures/photos/${name}`, import.meta.url).href;
+        const response = await fetch(url).catch(() => null);
+        if (response?.ok) {
+          const blob = await response.blob();
+          files.push(new File([blob], name, { type: 'image/jpeg' }));
+        }
+      }
+      if (files.length) await gallery.addFiles(files);
+    }
 
     const firstFrame = new Promise((resolve) => {
       scene.onFirstFrame = resolve;

@@ -13,9 +13,12 @@ import {
   STATES,
   classifyFrame,
   isPinchContact,
+  isSpreadFrame,
   measureHand,
+  spreadVerdict,
 } from '../src/core/hand-metrics.js';
 import { CALIBRATION_STEPS, GestureCalibration } from '../src/core/gesture-calibration.js';
+import { cloudAnchors, ringDelta, wallPose } from '../src/core/gallery-layout.js';
 
 const TAU = Math.PI * 2;
 
@@ -502,6 +505,95 @@ check(
     classifyFrame(closedHand, STATES.NONE, spread.thresholds).state === STATES.FIST,
   `openEnter=${spread.thresholds.openEnter} fistEnter=${spread.thresholds.fistEnter}`,
 );
+
+/* ------------------------------------------------------------------ */
+/*                        "分开" — the spread gesture                  */
+/* ------------------------------------------------------------------ */
+
+console.log('\n— 分开 (spread) —');
+
+// Same hand, same webcam: held pinch 0.21..0.35 palm widths, deliberate spread
+// 1.31..1.94, fist 0.21..0.43. The spread line has to sit in that gap.
+check('an open hand passes the spread line', isSpreadFrame(fakeFeatures({ straight: 1, pinch: 1.6 })));
+check('a plain release does not', !isSpreadFrame(fakeFeatures({ straight: 1, pinch: 0.7 })));
+check('a fist never spreads', !isSpreadFrame(fakeFeatures({ straight: 0.5, pinch: 0.55 })));
+check(
+  'a wide gap with a curled index is not a spread',
+  !isSpreadFrame(fakeFeatures({ straight: 0.55, pinch: 1.6 })),
+);
+
+const verdict = (options) => spreadVerdict(options, DEFAULT_THRESHOLDS);
+check(
+  'a held pinch followed by a wide release is a spread',
+  verdict({ holdMs: 900, peak: 1.52, index: 0.99 }).spread,
+);
+check(
+  'a release that stalls below the line is not',
+  verdict({ holdMs: 900, peak: 0.88, index: 0.99 }).reason === 'not-open',
+);
+check(
+  'a blink-long pinch cannot bloom the photos',
+  verdict({ holdMs: 60, peak: 1.8, index: 1 }).reason === 'short-hold',
+);
+check(
+  'a curled release is not a spread',
+  verdict({ holdMs: 900, peak: 1.8, index: 0.5 }).reason === 'curled',
+);
+check(
+  'the spread line sits well above the pinch release line',
+  DEFAULT_THRESHOLDS.spreadMin >= DEFAULT_THRESHOLDS.pinchOff + 0.35,
+  `spreadMin=${DEFAULT_THRESHOLDS.spreadMin} pinchOff=${DEFAULT_THRESHOLDS.pinchOff}`,
+);
+
+// Verbatim replay of the recorded practice cycles
+// (captures/noel-gesture-2026-12-12-10-52-01.json): three real spreads and one
+// weak "open" that must not fire.
+const practiced = [
+  { holdMs: 1584, peak: 1.53, index: 0.99, expect: true },
+  { holdMs: 2190, peak: 1.4, index: 1.0, expect: true },
+  { holdMs: 2287, peak: 1.88, index: 1.0, expect: true },
+  { holdMs: 5526, peak: 0.88, index: 0.96, expect: false },
+];
+const replayed = practiced.filter((p) => verdict(p).spread === p.expect).length;
+check('recorded practice cycles replay correctly', replayed === practiced.length, `${replayed}/${practiced.length}`);
+
+/* ------------------------------------------------------------------ */
+/*                        cloud and wall layout                        */
+/* ------------------------------------------------------------------ */
+
+console.log('\n— gallery layout —');
+
+const anchors = cloudAnchors(20);
+check('20 cloud anchors', anchors.length === 20);
+let minGap = Infinity;
+for (let i = 0; i < anchors.length; i += 1) {
+  for (let j = i + 1; j < anchors.length; j += 1) {
+    minGap = Math.min(
+      minGap,
+      Math.hypot(anchors[i].x - anchors[j].x, anchors[i].y - anchors[j].y, anchors[i].z - anchors[j].z),
+    );
+  }
+}
+check('20 balls keep their distance inside the cloud', minGap > 2.2, `minGap=${round(minGap)}`);
+check(
+  'cloud anchors stay within the visible cloud',
+  anchors.every((a) => Math.abs(a.x) <= 7.2 && Math.abs(a.y - 1.6) <= 5.2 && Math.abs(a.z) <= 5.8),
+);
+check(
+  'cloud anchors use the full depth, not one face',
+  anchors.some((a) => a.z > 2) && anchors.some((a) => a.z < -2),
+);
+
+const frontCard = wallPose(0);
+const sideCard = wallPose(2);
+const edgeCard = wallPose(8);
+check('the front card is centred in front', Math.abs(frontCard.x) < 1e-6 && frontCard.z > 7);
+check(
+  'side cards fall away and shrink',
+  sideCard.visible && sideCard.z < frontCard.z && sideCard.scale < frontCard.scale,
+);
+check('cards beyond the arc are hidden', !edgeCard.visible);
+check('ringDelta takes the short way round', ringDelta(19, 0, 20) === -1 && ringDelta(1, 0, 20) === 1);
 
 function round(value) {
   return Math.round(value * 100) / 100;

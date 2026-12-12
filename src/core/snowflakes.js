@@ -273,6 +273,8 @@ export function createSnowflakeOrnaments({ count = 15 } = {}) {
     });
   };
 
+  let fade = 1;
+
   return {
     group,
     layout(centerX, treeScale, spread = 1) {
@@ -283,8 +285,13 @@ export function createSnowflakeOrnaments({ count = 15 } = {}) {
       items.forEach((item) => {
         item.material.rotation = item.phase + time * item.spin;
         item.material.opacity =
-          item.baseOpacity * (0.86 + 0.14 * Math.sin(time * 0.9 + item.phase));
+          fade * item.baseOpacity * (0.86 + 0.14 * Math.sin(time * 0.9 + item.phase));
       });
+    },
+    /** Snowflakes are tree decorations too; they dissolve with the tree. */
+    setFade(value) {
+      fade = Math.max(0, Math.min(1, value));
+      group.visible = fade > 0.02;
     },
     dispose() {
       items.forEach((item) => item.material.dispose());

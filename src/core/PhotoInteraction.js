@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { CONFIG } from '../config.js';
+import { WALL, cloudAnchors, ringDelta, wallPose } from './gallery-layout.js';
 
 const PHOTO_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -135,6 +136,19 @@ const HANG_TILT = 0.7;
 // facing the viewer. Halfway keeps a visible 3D turn and still readable photos.
 const ORB_FACE_BIAS = 0.75;
 
+// In the scattered cloud the balls are asked to be *found* by a pointed finger,
+// so they render a little larger than their hanging size and get a gold picker
+// ring when the hand is near.
+const CLOUD_ORB_SCALE = 1.16;
+// Screen-space radius (NDC) inside which the hand is considered to point at a
+// ball. A fingertip plus the one-euro filter is not a mouse: the target has to
+// be generous or aiming feels like work.
+const AIM_TOLERANCE = 0.17;
+// Once a ball is targeted it keeps the target until another ball is clearly
+// closer. Without this the picker flickers between two neighbours.
+const AIM_STICKY = 1.5;
+const WALL_ORB_SCALE = 1.15;
+
 const damp = (current, target, lambda, dt) =>
   THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
 
@@ -234,6 +248,45 @@ function makeOrbGlowTexture() {
   radial.addColorStop(1, 'rgba(255, 120, 90, 0)');
   ctx.fillStyle = radial;
   ctx.fillRect(0, 0, size, size);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function makePickerRingTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const c = size / 2;
+
+  const halo = ctx.createRadialGradient(c, c, c * 0.4, c, c, c * 0.98);
+  halo.addColorStop(0, 'rgba(255, 214, 140, 0)');
+  halo.addColorStop(0.55, 'rgba(255, 214, 140, 0.3)');
+  halo.addColorStop(1, 'rgba(255, 214, 140, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(c, c, c, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 238, 200, 0.95)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.7, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 224, 168, 0.92)';
+  ctx.lineWidth = 5;
+  for (let i = 0; i < 4; i += 1) {
+    const angle = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    ctx.beginPath();
+    ctx.moveTo(c + Math.cos(angle) * c * 0.7, c + Math.sin(angle) * c * 0.7);
+    ctx.lineTo(c + Math.cos(angle) * c * 0.93, c + Math.sin(angle) * c * 0.93);
+    ctx.stroke();
+  }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -369,23 +422,34 @@ function createDemoTexture(index) {
 }
 
 export class PhotoInteraction {
-  constructor({ scene, onFocusChange, onCountChange, onGrabChange } = {}) {
+  constructor({ scene, onFocusChange, onCountChange, onSelect } = {}) {
     this.scene = scene;
     this.camera = scene.camera;
     this.root = new THREE.Group();
     this.photos = [];
     this.hitMeshes = [];
     this.focusedId = null;
-    this.grabbedId = null;
-    this.grabbed = null;
-    this.tossing = false;
     this.centerX = scene.centerX;
     this.isMobile = scene.isMobile;
     this.onFocusChange = onFocusChange;
     this.onCountChange = onCountChange;
-    this.onGrabChange = onGrabChange;
+    this.onSelect = onSelect;
     this.maxPhotos = this.isMobile ? CONFIG.photos.maxMobile : CONFIG.photos.maxDesktop;
     this._counter = 0;
+
+    // Three displays, one state each:
+    //   hanging — the tree is intact, the baubles hang from its branches
+    //   drift   — the particles have scattered, the balls ride inside the cloud
+    //   wall    — the balls have bloomed into the photo carousel
+    this.display = 'hanging';
+    this.expanded = false;
+    this.aiming = false;
+    this.selectedId = null;
+    this.carouselIndex = 0;
+    this.wallAngle = 0;
+    this.anchors = cloudAnchors(this.maxPhotos);
+    this.time = 0;
+    this._wallOffset = 0;
 
     this.raycaster = new THREE.Raycaster();
     this.handActive = false;
@@ -404,6 +468,7 @@ export class PhotoInteraction {
 
     this.cursorTexture = makeCursorTexture();
     this.orbGlowTexture = makeOrbGlowTexture();
+    this.pickerTexture = makePickerRingTexture();
     this.cursorMaterial = new THREE.SpriteMaterial({
       map: this.cursorTexture,
       color: 0xfff1dc,
@@ -422,8 +487,12 @@ export class PhotoInteraction {
     this.root.add(this.cursor);
   }
 
-  get isGrabbing() {
-    return Boolean(this.grabbed);
+  get isAiming() {
+    return this.aiming;
+  }
+
+  get isExpanded() {
+    return this.expanded;
   }
 
   get demo() {
@@ -440,7 +509,8 @@ export class PhotoInteraction {
       demo: this.demo,
       max: this.maxPhotos,
       focused: this.focusedId,
-      grabbed: this.grabbedId,
+      display: this.display,
+      selected: this.selectedId,
       hovered: this.hoveredId,
     };
   }
@@ -457,18 +527,18 @@ export class PhotoInteraction {
       : CONFIG.photos.maxTextureSize;
     const scale = Math.min(1, maxSize / Math.max(width, height));
 
-    let source = bitmap;
-    if (scale < 1) {
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(width * scale));
-      canvas.height = Math.max(1, Math.round(height * scale));
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close?.();
-      source = canvas;
-    }
+    // Always route through a canvas, even when no downscale is needed:
+    // WebGL ignores UNPACK_FLIP_Y for ImageBitmap sources, so a bitmap-backed
+    // texture renders upside down while the demo canvases do not. One copy is
+    // cheaper than a photo that is secretly inverted.
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
 
-    const texture = new THREE.Texture(source);
+    const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.minFilter = THREE.LinearFilter;
     texture.magFilter = THREE.LinearFilter;
@@ -477,8 +547,8 @@ export class PhotoInteraction {
 
     return {
       texture,
-      width: source.width,
-      height: source.height,
+      width: canvas.width,
+      height: canvas.height,
     };
   }
 
@@ -736,7 +806,24 @@ export class PhotoInteraction {
     spec.position.set(-ORB_RADIUS * 0.34, ORB_RADIUS * 0.38, ORB_RADIUS * 1.08);
     spec.renderOrder = 14;
 
-    orb.add(shadow, glow, sphere, rimShell, cap, collar, hook, disc, bezel, rim, spec);
+    // The picker ring is what turns "a gold ball lost in the star dust" into a
+    // target: it appears under the pointed hand and follows the selection.
+    const pickerMaterial = new THREE.SpriteMaterial({
+      map: this.pickerTexture,
+      color: 0xffd79a,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const picker = new THREE.Sprite(pickerMaterial);
+    picker.scale.set(1.55, 1.55, 1);
+    picker.renderOrder = 28;
+    picker.visible = false;
+
+    orb.add(shadow, glow, sphere, rimShell, cap, collar, hook, disc, bezel, rim, spec, picker);
     // Hierarchy: group (anchor, faces outward) → swing (pivot) → orb, and the
     // static branch parts sit directly on the group so they do not sway.
     swing.add(string, clasp);
@@ -763,6 +850,7 @@ export class PhotoInteraction {
       rim,
       string,
       spec,
+      picker,
       clasp,
       sprig,
       orbScale: 1,
@@ -778,10 +866,11 @@ export class PhotoInteraction {
         shadowMaterial,
         specMaterial,
         rimShellMaterial,
+        pickerMaterial,
       ],
       open: 0,
+      openTarget: 0,
       hitCard: false,
-      presenting: false,
       orbitReadyAt: 0,
       base: { x: 0, y: 0, z: 0, scale: 1, tilt: 0 },
       anchor: { x: 0, y: 0, z: 0, scale: 0.001, tilt: 0 },
@@ -791,24 +880,48 @@ export class PhotoInteraction {
       targetSelected: 0,
       phase: Math.random() * Math.PI * 2,
       focused: false,
-      grabbed: false,
-      freeVelocity: null,
-      grabTarget: new THREE.Vector3(),
-      grabVelocity: new THREE.Vector3(),
-      grabLastAt: 0,
-      grabLastPosition: new THREE.Vector3(),
+      cloud: null,
+      cloudPhase: 0,
       width: size.width,
       height: size.height,
     };
 
+    this.assignCloudAnchor(photo);
     this.photos.push(photo);
     this.hitMeshes.push(sphere);
     return photo;
   }
 
+  /** Give a ball its slot inside the scattered cloud (index based, stable). */
+  assignCloudAnchor(photo) {
+    const index = this.photos.indexOf(photo);
+    const slot = index >= 0 ? index : this.photos.length;
+    const anchor = this.anchors[slot % this.anchors.length];
+    photo.cloud = anchor;
+    photo.cloudPhase = anchor?.phase ?? 0;
+  }
+
+  /** Re-assign every ball's cloud slot after the photo list changes. */
+  refreshCloudAnchors() {
+    const count = Math.max(1, this.photos.length);
+    // Regenerate for the *current* count: four balls taken from a 20-point
+    // sphere would all land in the top band. Spreading only the real number
+    // keeps a 4-photo demo as even as a full set.
+    this.anchors = cloudAnchors(count);
+    this.photos.forEach((photo, index) => {
+      const anchor = this.anchors[index % this.anchors.length];
+      photo.cloud = anchor;
+      photo.cloudPhase = anchor?.phase ?? 0;
+    });
+  }
+
   removePhoto(photo) {
     if (!photo) return;
-    if (this.grabbedId === photo.id) this.endGrab({ silent: true });
+    if (this.selectedId === photo.id) {
+      this.selectedId = null;
+      this.aiming = false;
+      this.onSelect?.(false);
+    }
     gsap.killTweensOf(photo.anchor);
     gsap.killTweensOf(photo);
     this.root.remove(photo.group);
@@ -822,6 +935,7 @@ export class PhotoInteraction {
     photo.texture.dispose();
     this.photos = this.photos.filter((item) => item !== photo);
     this.hitMeshes = this.hitMeshes.filter((mesh) => mesh.userData.photoId !== photo.id);
+    this.refreshCloudAnchors();
     if (this.focusedId === photo.id) {
       this.focusedId = null;
       this.onFocusChange?.(false);
@@ -970,12 +1084,13 @@ export class PhotoInteraction {
   }
 
   layoutAll({ animate = true, stagger = 0.07 } = {}) {
+    this.refreshCloudAnchors();
     this.photos.forEach((photo, index) => {
-      if (photo.id === this.focusedId || photo.grabbed || this.tossing) return;
+      if (photo.id === this.focusedId) return;
       const target = this.positionForSlot(this.getSlotFor(index));
       photo.base = { ...target };
 
-      if (!animate) {
+      if (!animate || this.display !== 'hanging') {
         Object.assign(photo.anchor, target);
         photo.orbScale = target.scale * ORB_SCALE_FACTOR;
         photo.group.position.set(target.x, target.y, target.z);
@@ -997,22 +1112,18 @@ export class PhotoInteraction {
     });
   }
 
+  /**
+   * Opening is a damped scalar rather than a tween: three different states
+   * (hanging focus, cloud bloom, wall) now drive the same value, and two tweens
+   * fighting over it is what makes cards pop mid-transition.
+   */
   setOpen(photo, open, { immediate = false } = {}) {
-    gsap.killTweensOf(photo);
-    if (immediate) {
-      photo.open = open;
-      return;
-    }
-    gsap.to(photo, {
-      open,
-      duration: open > 0 ? 0.95 : 0.68,
-      ease: open > 0 ? 'back.out(1.25)' : 'power3.inOut',
-      overwrite: true,
-    });
+    photo.openTarget = open;
+    if (immediate) photo.open = open;
   }
 
   focus(id) {
-    if (this.tossing || this.grabbed) return;
+    if (this.display !== 'hanging') return;
     const photo = this.photos.find((item) => item.id === id);
     if (!photo) return;
 
@@ -1119,60 +1230,239 @@ export class PhotoInteraction {
     if (best) this.focus(best.id);
   }
 
-  tossFocused(direction = 1) {
-    if (this.tossing) return false;
-    if (!this.focusedId) {
-      this.nextPhoto();
-      return false;
+  /* ------------------------------------------------------------------ */
+  /*                     scatter: cloud, aim, wall                      */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * The scattered display follows the particle tree's own mode. Called every
+   * frame; it only does work when the mode actually flips.
+   */
+  syncDisplay() {
+    const treeMode = this.scene.tree?.mode || 'tree';
+    const next = treeMode !== 'scatter' ? 'hanging' : this.expanded ? 'wall' : 'drift';
+    if (next === this.display) return this.display;
+
+    const previous = this.display;
+    this.display = next;
+
+    if (next === 'hanging') {
+      this.expanded = false;
+      this.aiming = false;
+      this.selectedId = null;
+      this.photos.forEach((photo) => {
+        photo.focused = false;
+        photo.targetSelected = 0;
+        photo.targetOpacity = 1;
+        this.setOpen(photo, 0);
+        photo.orbitReadyAt = 0;
+      });
+      this.onFocusChange?.(false);
+      this.onSelect?.(false);
+    } else if (next === 'drift') {
+      this.photos.forEach((photo) => {
+        photo.focused = false;
+        photo.targetSelected = 0;
+        photo.targetOpacity = 1;
+        this.setOpen(photo, 0);
+        photo.orbitReadyAt = 0;
+      });
+      this.onFocusChange?.(false);
+    } else {
+      this.aiming = false;
+      this.photos.forEach((photo) => {
+        photo.focused = false;
+        photo.orbitReadyAt = 0;
+      });
+      this.emitSelection('expand');
     }
 
-    const photo = this.photos.find((item) => item.id === this.focusedId);
-    if (!photo) return false;
+    return this.display;
+  }
 
-    const target = photo.base;
-    const dir = direction >= 0 ? 1 : -1;
-    this.tossing = true;
+  /** Where a ball sits inside the scattered cloud, in world space. */
+  positionForCloud(photo, time) {
+    const anchor = photo.cloud;
+    if (!anchor) return this.positionForSlot(this.getSlotFor(0));
 
-    this.onFocusChange?.(false);
-    this.focusedId = null;
+    const tree = this.scene.tree;
+    const treeScale = this.scene.treeScale || 1;
+    const rotation = (tree?.group.rotation.y || 0) + (tree?.cloudSpin(time, photo.cloudPhase) || 0);
+    const cos = Math.cos(rotation);
+    const sin = Math.sin(rotation);
 
-    this.photos.forEach((item) => {
-      item.focused = false;
-      item.targetOpacity = 1;
-      item.targetSelected = 0;
+    // Same rotation convention as the vertex shader: x' = c*x + s*z.
+    const dx = anchor.x * cos + anchor.z * sin;
+    const dz = -anchor.x * sin + anchor.z * cos;
+
+    // A slow float in the cloud's own frame so the balls are not a rigid cage.
+    const driftX = Math.sin(time * 0.38 + photo.cloudPhase * 6.283) * 0.42;
+    const driftY = Math.cos(time * 0.31 + photo.cloudPhase * 5.1) * 0.3;
+    const driftZ = Math.cos(time * 0.34 + photo.cloudPhase * 4.2) * 0.36;
+
+    return {
+      x: this.centerX + dx + driftX,
+      y: anchor.y * treeScale + driftY,
+      z: dz + driftZ,
+      scale: CLOUD_ORB_SCALE,
+      tilt: 0,
+    };
+  }
+
+  /** One card of the cover-flow, in world space. */
+  positionForWall(photo, index) {
+    const count = Math.max(1, this.photos.length);
+    // The residual angle between slots is folded into `delta` so the carousel
+    // slides continuously instead of stepping.
+    const delta = ringDelta(index, this.carouselIndex, count) + this.wallAngle / WALL.step;
+    const pose = wallPose(delta, { radius: WALL.radius, height: WALL.height });
+    return {
+      // The wall is centred on the viewer, not on the tree axis: on desktop the
+      // tree itself sits right of centre to leave room for the title.
+      x: pose.x,
+      y: pose.y,
+      z: pose.z,
+      scale: Math.min(1.4, WALL_ORB_SCALE * pose.scale),
+      tilt: 0,
+      present: pose.present,
+      visible: pose.visible,
+    };
+  }
+
+  /** Bloom the balls into the photo wall. */
+  expandWall() {
+    if (this.display !== 'drift' || !this.photos.length) return false;
+    const index = Math.max(0, this.photos.findIndex((photo) => photo.id === this.selectedId));
+    this.carouselIndex = index;
+    this.wallAngle = 0;
+    this.expanded = true;
+    this.aiming = false;
+    this.display = 'wall';
+    this.selectedId = this.photos[index]?.id ?? this.photos[0].id;
+    this.photos.forEach((photo) => {
+      photo.targetOpacity = 1;
+      photo.targetSelected = photo.id === this.selectedId ? 1 : 0;
+      this.setOpen(photo, 1);
     });
-
-    gsap
-      .timeline({
-        onComplete: () => {
-          this.tossing = false;
-          photo.anchor.x = target.x;
-          photo.anchor.y = target.y;
-          photo.anchor.z = target.z;
-          photo.anchor.scale = target.scale;
-          photo.anchor.tilt = target.tilt;
-        },
-      })
-      .to(photo.anchor, {
-        x: 0.5 + dir * 1.5,
-        y: 6.8,
-        z: 9.2,
-        scale: 1.18,
-        tilt: dir * 0.75,
-        duration: 0.58,
-        ease: 'power3.out',
-      })
-      .to(photo.anchor, {
-        x: target.x,
-        y: target.y,
-        z: target.z,
-        scale: target.scale,
-        tilt: target.tilt,
-        duration: 1.1,
-        ease: 'power3.inOut',
-      });
-
+    this.emitSelection('expand');
     return true;
+  }
+
+  /** Fold the wall back into the cloud. */
+  collapseWall() {
+    if (this.display !== 'wall') return false;
+    const front = this.photos[this.carouselIndex];
+    this.expanded = false;
+    this.display = 'drift';
+    this.wallAngle = 0;
+    if (front) this.selectedId = front.id;
+    this.photos.forEach((photo) => {
+      photo.targetOpacity = 1;
+      photo.targetSelected = photo.id === this.selectedId ? 1 : 0;
+      this.setOpen(photo, 0);
+    });
+    this.emitSelection('collapse');
+    return true;
+  }
+
+  /** Rotate the carousel by `slots` (fractional). Hand movement drives this. */
+  rotateWall(slots) {
+    if (this.display !== 'wall' || !this.photos.length) return;
+    this.wallAngle += slots * WALL.step;
+    // Keep the offset inside half a slot by walking the front index instead, so
+    // the geometry never depends on a runaway angle.
+    while (this.wallAngle > WALL.step * 0.5) {
+      this.wallAngle -= WALL.step;
+      this.carouselIndex = (this.carouselIndex + 1) % this.photos.length;
+    }
+    while (this.wallAngle < -WALL.step * 0.5) {
+      this.wallAngle += WALL.step;
+      this.carouselIndex = (this.carouselIndex - 1 + this.photos.length) % this.photos.length;
+    }
+    const front = this.photos[this.carouselIndex];
+    if (front && front.id !== this.selectedId) {
+      this.selectedId = front.id;
+      this.photos.forEach((photo) => {
+        photo.targetSelected = photo.id === front.id ? 1 : 0;
+      });
+      this.emitSelection('rotate');
+    }
+  }
+
+  /** Put a specific photo at the front of the carousel. */
+  centerWall(id) {
+    const index = this.photos.findIndex((photo) => photo.id === id);
+    if (index < 0) return false;
+    this.carouselIndex = index;
+    this.wallAngle = 0;
+    this.selectedId = id;
+    this.photos.forEach((photo) => {
+      photo.targetSelected = photo.id === id ? 1 : 0;
+    });
+    this.emitSelection('pick');
+    return true;
+  }
+
+  /**
+   * Nearest ball to a screen point, in NDC. A pointed finger is not a mouse, so
+   * the tolerance is generous and the current selection gets a sticky bonus;
+   * without that the picker flickers between two neighbours at every frame.
+   */
+  pickBall(ndc, tolerance = AIM_TOLERANCE) {
+    let best = null;
+    let bestScore = Infinity;
+    this.photos.forEach((photo) => {
+      const projected = this._v1.copy(photo.group.position).project(this.camera);
+      if (projected.z > 1) return;
+      const distance = Math.hypot(projected.x - ndc.x, projected.y - ndc.y);
+      const sticky = photo.id === this.selectedId ? AIM_STICKY : 1;
+      const score = distance / sticky;
+      if (distance <= tolerance * sticky && score < bestScore) {
+        bestScore = score;
+        best = photo;
+      }
+    });
+    return best;
+  }
+
+  beginAim(ndc) {
+    if (this.display !== 'drift' || !this.photos.length) return false;
+    this.aiming = true;
+    const target = this.pickBall(ndc ?? this.smoothHand);
+    if (target) this.setSelected(target.id, 'aim');
+    else if (!this.selectedId) this.setSelected(this.photos[0].id, 'aim');
+    return true;
+  }
+
+  updateAim(ndc) {
+    if (!this.aiming) return null;
+    const target = this.pickBall(ndc ?? this.smoothHand);
+    if (target && target.id !== this.selectedId) this.setSelected(target.id, 'aim');
+    return target;
+  }
+
+  endAim() {
+    if (!this.aiming) return false;
+    this.aiming = false;
+    return true;
+  }
+
+  setSelected(id, source = 'auto') {
+    if (!id || this.selectedId === id) return;
+    this.selectedId = id;
+    this.photos.forEach((photo) => {
+      photo.targetSelected = photo.id === id ? 1 : 0;
+    });
+    this.emitSelection(source);
+  }
+
+  emitSelection(source = 'auto') {
+    const index = this.photos.findIndex((photo) => photo.id === this.selectedId);
+    if (index < 0) {
+      this.onSelect?.(false);
+      return;
+    }
+    this.onSelect?.(true, index, this.photos.length, this.photos[index], source);
   }
 
   handleResize(layout) {
@@ -1180,9 +1470,10 @@ export class PhotoInteraction {
     this.isMobile = layout.mobile;
     this.camera = layout.camera;
     this.maxPhotos = this.isMobile ? CONFIG.photos.maxMobile : CONFIG.photos.maxDesktop;
+    this.refreshCloudAnchors();
 
     this.photos.forEach((photo, index) => {
-      if (photo.grabbed) {
+      if (this.display !== 'hanging') {
         photo.base = this.positionForSlot(this.getSlotFor(index));
         return;
       }
@@ -1228,7 +1519,7 @@ export class PhotoInteraction {
       this._hadHand = false;
       this.hoveredId = null;
       this.cursor.visible = false;
-      if (this.grabbed) this.endGrab();
+      this.aiming = false;
     }
   }
 
@@ -1240,131 +1531,15 @@ export class PhotoInteraction {
     return photo ? { photo, distance: hits[0].distance, point: hits[0].point } : null;
   }
 
-  pickNearestByScreen(ndc, tolerance = 0.18) {
-    let best = null;
-    let bestDistance = tolerance;
-    this.photos.forEach((photo) => {
-      const projected = photo.group.position.clone().project(this.camera);
-      const dx = projected.x - ndc.x;
-      const dy = projected.y - ndc.y;
-      const screenDistance = Math.hypot(dx, dy);
-      if (screenDistance < bestDistance) {
-        bestDistance = screenDistance;
-        best = photo;
-      }
-    });
-    return best;
-  }
-
-  beginGrab(ndc) {
-    if (this.grabbed) return true;
-    if (!this.photos.length) return false;
-
-    let hit = this.pickAtNdc(ndc);
-    if (!hit) {
-      const fallback = this.hoveredId
-        ? this.photos.find((item) => item.id === this.hoveredId)
-        : this.pickNearestByScreen(ndc);
-      if (fallback) {
-        hit = {
-          photo: fallback,
-          distance: this.camera.position.distanceTo(fallback.group.position),
-        };
-      }
-    }
-    if (!hit) return false;
-
-    if (this.focusedId) this.clearFocus();
-
-    const photo = hit.photo;
-    gsap.killTweensOf(photo.anchor);
-
-    this.grabbed = photo;
-    this.grabbedId = photo.id;
-    this.grabDistance = THREE.MathUtils.clamp(hit.distance, 3.5, 20);
-    photo.grabbed = true;
-    photo.presenting = true;
-    photo.focused = false;
-    photo.freeVelocity = null;
-    photo.targetOpacity = 1;
-    photo.targetSelected = 1;
-    this.setOpen(photo, 1);
-    photo.anchor.x = photo.group.position.x;
-    photo.anchor.y = photo.group.position.y;
-    photo.anchor.z = photo.group.position.z;
-    photo.anchor.scale = this.isMobile ? 1.34 : 1.54;
-    photo.anchor.tilt = 0;
-    photo.grabTarget.set(0, this.isMobile ? 1.7 : 2.15, 8.2);
-    photo.grabLastPosition.set(photo.anchor.x, photo.anchor.y, photo.anchor.z);
-    photo.grabLastAt = performance.now();
-    photo.grabVelocity.set(0, 0, 0);
-
-    this.photos.forEach((item) => {
-      if (item.id !== photo.id) {
-        item.targetOpacity = 0.42;
-        item.targetSelected = 0;
-      }
-    });
-    this.hoveredId = photo.id;
-    this.onGrabChange?.(true, photo);
-    return true;
-  }
-
-  updateGrabTarget(ndc) {
-    if (!this.grabbed || this.grabbed.presenting) return;
-
-    const photo = this.grabbed;
-    const camera = this.camera;
-    this._v1.set(ndc.x, ndc.y, 0.5).unproject(camera);
-    this._v1.sub(camera.position).normalize();
-    const target = this._v2.copy(camera.position).addScaledVector(this._v1, this.grabDistance);
-
-    const now = performance.now();
-    const dt = Math.max(0.01, (now - photo.grabLastAt) / 1000);
-    this._v3.set(
-      (target.x - photo.grabLastPosition.x) / dt,
-      (target.y - photo.grabLastPosition.y) / dt,
-      (target.z - photo.grabLastPosition.z) / dt,
-    );
-    photo.grabVelocity.lerp(this._v3, 0.32);
-    photo.grabLastPosition.copy(target);
-    photo.grabLastAt = now;
-    photo.grabTarget.copy(target);
-  }
-
-  endGrab({ silent = false } = {}) {
-    if (!this.grabbed) return false;
-    const photo = this.grabbed;
-
-    photo.grabbed = false;
-    photo.presenting = false;
-    photo.grabTarget.copy(photo.anchor);
-    photo.targetSelected = 0;
-    photo.freeVelocity = null;
-    photo.grabVelocity.set(0, 0, 0);
-    this.setOpen(photo, 0);
-    photo.orbitReadyAt = performance.now() + 900;
-
-    this.grabbed = null;
-    this.grabbedId = null;
-    this.photos.forEach((item) => {
-      item.targetOpacity = 1;
-    });
-
-    if (!silent) this.onGrabChange?.(false, photo);
-    return true;
-  }
-
   resetLayout() {
-    if (this.grabbed) this.endGrab({ silent: true });
     const hadFocus = Boolean(this.focusedId);
     this.clearFocus({ silent: true });
     if (hadFocus) this.onFocusChange?.(false);
 
     this.photos.forEach((photo) => {
-      photo.freeVelocity = null;
-      photo.grabbed = false;
-      this.setOpen(photo, 0);
+      this.setOpen(photo, 0, { immediate: true });
+      photo.targetOpacity = 1;
+      photo.targetSelected = 0;
       photo.orbitReadyAt = performance.now() + 700;
       gsap.killTweensOf(photo.anchor);
     });
@@ -1373,6 +1548,7 @@ export class PhotoInteraction {
     this.hoveredId = null;
   }
 
+  /** Hand cursor: a reticle that snaps onto the ball it points at. */
   updateCursor(time, dt) {
     if (!this.handActive) {
       this.cursor.visible = false;
@@ -1383,87 +1559,105 @@ export class PhotoInteraction {
     this.smoothHand.x += (this.handNdc.x - this.smoothHand.x) * smooth;
     this.smoothHand.y += (this.handNdc.y - this.smoothHand.y) * smooth;
 
-    const hit = this.grabbed ? null : this.pickAtNdc(this.smoothHand);
-    this.hoveredId = hit?.photo.id ?? (this.grabbed ? this.grabbedId : null);
-    this.hoverDistance = hit?.distance ?? 8.2;
+    const ballHit = this.display === 'drift' ? this.pickBall(this.smoothHand) : null;
+    const meshHit = this.display === 'drift' ? null : this.pickAtNdc(this.smoothHand);
 
-    if (this.grabbed) {
-      this.updateGrabTarget(this.smoothHand);
+    if (this.aiming) this.updateAim(this.smoothHand);
+
+    this.hoveredId = ballHit?.id ?? meshHit?.photo?.id ?? null;
+    this.hoverDistance = meshHit?.distance ?? 8.2;
+
+    // Snap the reticle part of the way onto the ball: the fingertip is noisy,
+    // the ring is not, and the snap is what makes pointing feel deliberate.
+    let ndcX = this.smoothHand.x;
+    let ndcY = this.smoothHand.y;
+    if (ballHit) {
+      const projected = this._v3.copy(ballHit.group.position).project(this.camera);
+      ndcX += (projected.x - ndcX) * 0.5;
+      ndcY += (projected.y - ndcY) * 0.5;
     }
 
-    const depth = this.grabbed ? this.grabDistance : this.hoverDistance;
-    this._v1.set(this.smoothHand.x, this.smoothHand.y, 0.5).unproject(this.camera);
+    this._v1.set(ndcX, ndcY, 0.5).unproject(this.camera);
     this._v1.sub(this.camera.position).normalize();
-    this._v2.copy(this.camera.position).addScaledVector(this._v1, depth);
+    this._v2.copy(this.camera.position).addScaledVector(this._v1, this.hoverDistance);
     this.cursor.position.copy(this._v2);
     this.cursor.visible = true;
 
     const pulse = 1 + Math.sin(time * 4.2) * 0.055;
-    const baseScale = this.grabbed ? 0.38 : this.hoveredId ? 0.52 : 0.44;
+    const baseScale = ballHit ? 0.62 : this.hoveredId ? 0.52 : 0.44;
     this.cursor.scale.setScalar(baseScale * pulse);
-    this.cursorMaterial.color.setHex(this.grabbed ? 0xff7fa3 : this.hoveredId ? 0xffd5a2 : 0xfff0dc);
-    this.cursorMaterial.opacity = this.grabbed ? 0.95 : 0.78;
+    this.cursorMaterial.color.setHex(this.aiming ? 0xff8fb2 : ballHit ? 0xffd9a6 : 0xfff0dc);
+    this.cursorMaterial.opacity = this.aiming ? 0.98 : 0.8;
+  }
+
+  /** Blend the hanging slot with the cloud slot using the tree's own morph. */
+  mixPose(hanging, cloud, morph) {
+    if (morph <= 0.0001) return hanging;
+    if (morph >= 0.9999) return cloud;
+    return {
+      x: hanging.x + (cloud.x - hanging.x) * morph,
+      y: hanging.y + (cloud.y - hanging.y) * morph,
+      z: hanging.z + (cloud.z - hanging.z) * morph,
+      scale: hanging.scale + (cloud.scale - hanging.scale) * morph,
+      tilt: (hanging.tilt || 0) + ((cloud.tilt || 0) - (hanging.tilt || 0)) * morph,
+    };
   }
 
   update(time, dt, camera) {
     this.camera = camera;
+    this.time = time;
+    this.syncDisplay();
     this.updateCursor(time, dt);
+
     const now = performance.now();
+    // The morph is the single source of truth for "how scattered is it": while
+    // the tree is dissolving the balls must travel the same arc as the dust.
+    const morph = this.scene.tree?.morph ?? 0;
+    const wall = this.display === 'wall';
+    const pendant = this.display === 'hanging';
 
     this.photos.forEach((photo, index) => {
-      const idle = !photo.grabbed && !photo.focused && !this.tossing;
-      if (idle && now > (photo.orbitReadyAt || 0)) {
-        const target = this.positionForSlot(this.getSlotFor(index));
+      if (!photo.focused && now > (photo.orbitReadyAt || 0)) {
+        let target;
+        if (wall) {
+          target = this.positionForWall(photo, index);
+          photo.targetOpacity = target.present;
+        } else {
+          target = this.mixPose(
+            this.positionForSlot(this.getSlotFor(index)),
+            this.positionForCloud(photo, time),
+            morph,
+          );
+          photo.targetOpacity = 1;
+        }
         photo.base = target;
-        const follow = 1 - Math.exp(-4.2 * dt);
+
+        const lambda = wall ? 5.6 : 3.8;
+        const follow = 1 - Math.exp(-lambda * dt);
         photo.anchor.x += (target.x - photo.anchor.x) * follow;
         photo.anchor.y += (target.y - photo.anchor.y) * follow;
         photo.anchor.z += (target.z - photo.anchor.z) * follow;
         photo.anchor.scale += (target.scale - photo.anchor.scale) * follow;
-        photo.orbScale += (target.scale * ORB_SCALE_FACTOR - photo.orbScale) * follow;
         photo.anchor.tilt += (target.tilt - photo.anchor.tilt) * follow;
+        const orbTarget = target.scale * ORB_SCALE_FACTOR;
+        photo.orbScale += (orbTarget - photo.orbScale) * follow;
       }
 
-      if (photo.grabbed) {
-        const close = 1 - Math.exp(-18 * dt);
-        photo.anchor.x += (photo.grabTarget.x - photo.anchor.x) * close;
-        photo.anchor.y += (photo.grabTarget.y - photo.anchor.y) * close;
-        photo.anchor.z += (photo.grabTarget.z - photo.anchor.z) * close;
-        photo.anchor.tilt += (0 - photo.anchor.tilt) * close;
-      } else if (photo.freeVelocity) {
-        const velocity = photo.freeVelocity;
-        photo.anchor.x += velocity.x * dt;
-        photo.anchor.y += velocity.y * dt;
-        photo.anchor.z += velocity.z * dt;
-        const decay = Math.exp(-2.15 * dt);
-        velocity.x *= decay;
-        velocity.y *= decay;
-        velocity.z *= decay;
+      // Wall cards are open photos and the cloud shows closed baubles. While
+      // the tree is intact the mouse focus state owns `openTarget`.
+      if (wall) this.setOpen(photo, 1);
+      else if (this.display !== 'hanging') this.setOpen(photo, 0);
+      photo.open = damp(photo.open, photo.openTarget, wall ? 6.5 : 9, dt);
 
-        const minX = this.centerX - 10.5;
-        const maxX = this.centerX + 10.5;
-        if (photo.anchor.x < minX || photo.anchor.x > maxX) {
-          photo.anchor.x = THREE.MathUtils.clamp(photo.anchor.x, minX, maxX);
-          velocity.x *= -0.25;
-        }
-        if (photo.anchor.y < -5 || photo.anchor.y > 9.2) {
-          photo.anchor.y = THREE.MathUtils.clamp(photo.anchor.y, -5, 9.2);
-          velocity.y *= -0.2;
-        }
-        if (photo.anchor.z < -8 || photo.anchor.z > 12) {
-          photo.anchor.z = THREE.MathUtils.clamp(photo.anchor.z, -8, 12);
-          velocity.z *= -0.2;
-        }
-
-        if (Math.hypot(velocity.x, velocity.y, velocity.z) < 0.012) {
-          photo.freeVelocity = null;
-        }
-      }
-
-      if (!this.focusedId && !this.grabbed) {
+      if (wall) {
+        photo.targetSelected = photo.id === this.selectedId ? 1 : 0;
+      } else if (this.display === 'drift') {
+        const near = photo.id === this.selectedId || photo.id === this.hoveredId;
+        photo.targetSelected = near ? 1 : 0;
+      } else if (!this.focusedId) {
         photo.targetSelected = photo.id === this.hoveredId ? 0.55 : 0;
-      } else if (this.grabbedId === photo.id) {
-        photo.targetSelected = 1;
+      } else {
+        photo.targetSelected = photo.id === this.focusedId ? 1 : 0;
       }
 
       photo.opacity = damp(photo.opacity, photo.targetOpacity, 8.0, dt);
@@ -1476,20 +1670,24 @@ export class PhotoInteraction {
       photo.photoMaterial.uniforms.uTime.value = time;
       photo.frameMaterial.uniforms.uTime.value = time;
 
-      const bob =
-        photo.focused || photo.grabbed || this.tossing
-          ? 0
-          : Math.sin(time * 0.62 + photo.phase) * 0.085 +
-            Math.sin(time * 0.27 + photo.phase * 1.7) * 0.035;
+      const bob = pendant && !photo.focused
+        ? Math.sin(time * 0.62 + photo.phase) * 0.085 +
+          Math.sin(time * 0.27 + photo.phase * 1.7) * 0.035
+        : 0;
 
       photo.group.position.set(photo.anchor.x, photo.anchor.y + bob, photo.anchor.z);
 
       // A real pendant: the cord leans out of the branch and swings around the
-      // pivot in both the radial and the tangential plane.
-      const sway = 1 - Math.min(1, open);
+      // pivot in both the radial and the tangential plane. In the cloud the ball
+      // is free of the branch, so the cord is hidden and the sphere sits centred.
+      const sway = pendant ? 1 - Math.min(1, open) : 0;
       photo.swing.rotation.z = Math.sin(time * 0.8 + photo.phase) * 0.055 * sway;
-      photo.swing.rotation.x =
-        -HANG_TILT + Math.cos(time * 0.63 + photo.phase * 1.3) * 0.04 * sway;
+      photo.swing.rotation.x = -HANG_TILT * sway + (pendant
+        ? Math.cos(time * 0.63 + photo.phase * 1.3) * 0.04 * sway
+        : 0);
+      photo.string.visible = pendant;
+      photo.clasp.visible = pendant;
+      photo.sprig.visible = pendant;
 
       // Orientation is real 3D, not a flat camera billboard: the photo window is
       // anchored to the tree, so it swings around the cone as the tree rotates
@@ -1517,10 +1715,31 @@ export class PhotoInteraction {
       // The ball hangs a cord length below the group origin, so the card rises
       // out of the ball while it opens instead of popping in above it.
       photo.card.position.y = -HANG_LENGTH * (1 - Math.min(1, open));
-      photo.orb.scale.setScalar(Math.max(0.001, photo.orbScale * Math.max(0, 1 - open)));
+      photo.orb.scale.setScalar(
+        Math.max(0.001, photo.orbScale * Math.max(0, 1 - open) * (1 + photo.selected * 0.14)),
+      );
       photo.card.rotation.z =
         photo.anchor.tilt +
-        (photo.focused || photo.grabbed ? 0 : Math.sin(time * 0.4 + photo.phase) * 0.012);
+        (photo.focused || wall ? 0 : Math.sin(time * 0.4 + photo.phase) * 0.012);
+
+      // Picker ring: only while the balls are loose in the cloud, so the hand has
+      // something steady to aim at.
+      const pickerWanted =
+        this.display === 'drift' &&
+        open < 0.5 &&
+        (photo.id === this.selectedId || photo.id === this.hoveredId);
+      if (pickerWanted) {
+        photo.picker.visible = true;
+        const ring = 1.34 + Math.sin(time * 3.1) * 0.07;
+        photo.picker.scale.set(ring, ring, 1);
+      }
+      photo.picker.material.opacity = damp(
+        photo.picker.material.opacity,
+        pickerWanted ? (this.aiming ? 0.95 : 0.62) : 0,
+        10,
+        dt,
+      );
+      if (!pickerWanted && photo.picker.material.opacity < 0.02) photo.picker.visible = false;
 
       const shouldHitCard = open > 0.68;
       if (photo.hitCard !== shouldHitCard) {

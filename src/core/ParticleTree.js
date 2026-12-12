@@ -9,6 +9,8 @@ const vertexShader = /* glsl */ `
   uniform float uSizeScale;
   uniform float uMotion;
   uniform float uMorph;
+  uniform float uSpin;
+  uniform float uFade;
 
   attribute float aSize;
   attribute float aPhase;
@@ -36,17 +38,19 @@ const vertexShader = /* glsl */ `
     p.z += cos(uTime * 0.44 + p.y * 0.58 + aPhase * 3.0) * 0.028 * treeMotion;
 
     // Scatter mode: each particle shears around the cloud and floats freely.
-    float spin = morph * (uTime * 0.055 + aPhase * 0.38);
+    // The spin rate lives in a uniform because the photo baubles have to orbit
+    // at exactly the same speed to read as part of the same cloud.
+    float spin = morph * (uTime * uSpin + aPhase * 0.38);
     p = rotateY(p, spin);
-    p.x += sin(uTime * 0.33 + aPhase * 6.28318 + p.y * 0.15) * 0.55 * morph * uMotion;
-    p.y += cos(uTime * 0.27 + aPhase * 5.0) * 0.35 * morph * uMotion;
-    p.z += cos(uTime * 0.29 + aPhase * 4.0) * 0.55 * morph * uMotion;
+    p.x += sin(uTime * 0.46 + aPhase * 6.28318 + p.y * 0.15) * 0.55 * morph * uMotion;
+    p.y += cos(uTime * 0.38 + aPhase * 5.0) * 0.35 * morph * uMotion;
+    p.z += cos(uTime * 0.41 + aPhase * 4.0) * 0.55 * morph * uMotion;
 
     vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
     float twinkle = 0.62 + 0.38 * sin(uTime * (1.05 + aGlow * 1.9) + aPhase * 6.28318);
 
     vColor = aColor * (0.51 + twinkle * 0.4) * (0.85 + aGlow * 0.96) * (1.0 + morph * 0.16);
-    vAlpha = (0.31 + twinkle * 0.37) * (0.69 + aGlow * 0.4) * (1.0 - morph * 0.14);
+    vAlpha = (0.31 + twinkle * 0.37) * (0.69 + aGlow * 0.4) * (1.0 - morph * 0.14) * uFade;
     vPhase = aPhase;
 
     float sizeBoost = 1.0 + morph * 0.24;
@@ -275,6 +279,8 @@ export class ParticleTree {
         uSizeScale: { value: 1.04 },
         uMotion: { value: 1 },
         uMorph: { value: 0 },
+        uSpin: { value: 0.105 },
+        uFade: { value: 1 },
       },
       transparent: true,
       depthWrite: false,
@@ -296,6 +302,19 @@ export class ParticleTree {
     this.group = new THREE.Group();
     this.group.add(this.points, this.ribbon.mesh);
     this._morphTween = null;
+  }
+
+  get morph() {
+    return this.material.uniforms.uMorph.value;
+  }
+
+  /**
+   * The cloud's own spin for a particle phase, matching the vertex shader. The
+   * photo baubles call this so they turn with the star dust instead of floating
+   * next to it.
+   */
+  cloudSpin(time, phase = 0) {
+    return time * this.material.uniforms.uSpin.value + phase * 0.38;
   }
 
   setMode(mode, { animate = true } = {}) {
@@ -338,6 +357,11 @@ export class ParticleTree {
 
   setPixelRatio(value) {
     this.material.uniforms.uPixelRatio.value = Math.min(value, 2);
+  }
+
+  /** Dim the dust while the photo wall is in front of it. */
+  setFade(value) {
+    this.material.uniforms.uFade.value = Math.max(0, Math.min(1, value));
   }
 
   setMotion(value) {

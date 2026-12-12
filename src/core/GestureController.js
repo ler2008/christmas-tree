@@ -7,6 +7,7 @@ import {
   classifyFrame,
   isPinchContact,
   measureHand,
+  spreadVerdict,
 } from './hand-metrics.js';
 import { CALIBRATION_STEPS, GestureCalibration, downloadCalibration } from './gesture-calibration.js';
 
@@ -23,7 +24,7 @@ const LABELS = {
   NONE: '移动 · 旋转',
   OPEN: '掌心 · 打散',
   FIST: '握拳 · 合拢',
-  PINCH: '捏合 · 抓取',
+  PINCH: '捏合 · 选择',
   LOST: '等待手掌',
 };
 
@@ -48,9 +49,11 @@ function describeCameraError(error) {
  * MediaPipe hand state machine.
  *
  * Core states: NONE / OPEN / FIST. OPEN scatters the tree, FIST gathers it.
- * Pinch is intentionally a boolean, not a fourth state: it drives grab/release
- * events and temporarily suppresses state transitions while the hand is
- * manipulating a photo. Horizontal palm motion always rotates the shape.
+ * Pinch is a boolean, not a fourth state: holding it aims at a photo bauble.
+ * Releasing it is watched for one more moment, because a release that opens the
+ * fingers wide is the "分开" gesture that blooms the photos — and that one is a
+ * gesture, not just a release. Horizontal palm motion rotates the shape, or the
+ * photo carousel while the wall is open.
  */
 export class GestureController {
   constructor({ video, canvas, onGesture, onHand, onStatus, onFps } = {}) {
@@ -91,6 +94,10 @@ export class GestureController {
     this.pinchLatched = false;
     this.pinchFrames = 0;
     this.pinchReleaseFrames = 0;
+    this.pinchHeldSince = 0;
+    this.pendingSpread = null;
+    this.flash = null;
+    this.lastSpreadAt = 0;
     this.wasPinching = false;
     this.lastFistAt = 0;
     this.lastOpenAt = 0;
@@ -531,7 +538,9 @@ export class GestureController {
       if (this.pinchFrames >= thresholds.pinchConfirmFrames) {
         this.pinchLatched = true;
         this.wasPinching = true;
+        this.pinchHeldSince = now;
         this.pinchReleaseFrames = 0;
+        this.pendingSpread = null;
         this.onGesture?.({
           type: 'grabstart',
           ndc: { ...this.lastNdc },
@@ -543,15 +552,70 @@ export class GestureController {
       const wantsRelease = features.pinchRatio >= thresholds.pinchOff;
       this.pinchReleaseFrames = wantsRelease ? this.pinchReleaseFrames + 1 : 0;
       if (this.pinchReleaseFrames >= thresholds.pinchReleaseFrames) {
+        const holdMs = now - this.pinchHeldSince;
         this.pinchLatched = false;
         this.wasPinching = false;
         this.pinchFrames = 0;
         this.suppressActionsUntil = now + 460;
-        this.onGesture?.({ type: 'grabend', ndc: { ...this.lastNdc }, at: now });
+        this.onGesture?.({ type: 'grabend', ndc: { ...this.lastNdc }, holdMs, at: now });
+        // Keep watching the tips for a moment: a deliberate spread keeps
+        // travelling outward, a plain release stalls just past the line.
+        this.pendingSpread = {
+          startedAt: now,
+          holdMs,
+          peak: features.pinchRatio,
+          indexAtPeak: features.fingers.index.straight,
+        };
       }
     }
 
     return this.pinchLatched;
+  }
+
+  /**
+   * "分开": the gesture that blooms the photos.
+   *
+   * A release is not a gesture by itself. The tips have to keep opening to a
+   * full palm width *and* the index has to stay extended. Measured on this hand
+   * with a real webcam, a deliberate spread reaches 1.31 .. 1.94 palm widths
+   * about 46 ms after the fingers start to open, while a fist never passes 0.43
+   * and a pinch hold sits at 0.21 .. 0.35.
+   */
+  updateSpread(features, now) {
+    const pending = this.pendingSpread;
+    if (!pending) return false;
+
+    if (features.pinchRatio >= pending.peak) {
+      pending.peak = features.pinchRatio;
+      pending.indexAtPeak = features.fingers.index.straight;
+    }
+
+    const verdict = spreadVerdict(
+      { holdMs: pending.holdMs, peak: pending.peak, index: pending.indexAtPeak },
+      this.thresholds,
+    );
+
+    if (verdict.spread) {
+      this.pendingSpread = null;
+      this.lastSpreadAt = now;
+      // The open hand of a spread is exactly the pose that means "scatter";
+      // swallowing the next transition keeps one gesture from doing two things.
+      this.suppressActionsUntil = now + 700;
+      this.flash = { text: '分开 · 展开照片', until: now + 1100 };
+      this.onGesture?.({
+        type: 'spread',
+        peak: pending.peak,
+        holdMs: pending.holdMs,
+        latency: now - pending.startedAt,
+        at: now,
+      });
+      return true;
+    }
+
+    if (now - pending.startedAt > this.thresholds.spreadWindowMs) {
+      this.pendingSpread = null;
+    }
+    return false;
   }
 
   /* ------------------------------------------------------------------ */
@@ -604,6 +668,8 @@ export class GestureController {
       candidate: this.candidate,
       pinching: this.pinchLatched,
       wasPinching: this.wasPinching,
+      spreading: Boolean(this.pendingSpread),
+      lastSpreadAt: this.lastSpreadAt,
       confidence: this.lastAnalysis?.confidence ?? 0,
       ndc: { ...this.lastNdc },
       analysis: this.lastAnalysis ? { ...this.lastAnalysis } : null,
@@ -649,6 +715,7 @@ export class GestureController {
     this.lastNdc = { x: this.smoothNdc.x, y: this.smoothNdc.y };
 
     const pinching = this.updatePinch(features, now);
+    this.updateSpread(features, now);
 
     const extended = [
       features.fingers.index.straight,
@@ -698,7 +765,12 @@ export class GestureController {
       !muted &&
       this.candidate !== this.stable &&
       this.candidateFrames >= this.thresholds.stateFrames &&
-      now - this.stateChangedAt >= this.thresholds.stateMinDwellMs
+      now - this.stateChangedAt >= this.thresholds.stateMinDwellMs &&
+      // A half-open hand must not scatter or gather the tree: NONE needs no
+      // confidence (there is nothing to be confident about), the two real poses
+      // do. This is what removes the "it fired while I was moving" complaints.
+      (this.candidate === STATES.NONE ||
+        classified.confidence >= this.thresholds.stateMinConfidence)
     ) {
       const previous = this.stable;
       this.stable = this.candidate;
@@ -734,15 +806,19 @@ export class GestureController {
       if (step) this.calibration.push(step, features, { extended });
     }
 
-    const label = pinching ? LABELS.PINCH : LABELS[this.stable] || LABELS.NONE;
+    const flashText = this.flash && now < this.flash.until ? this.flash.text : null;
+    const label = flashText || (pinching ? LABELS.PINCH : LABELS[this.stable] || LABELS.NONE);
     const percent =
       this.stable === STATES.NONE ? '' : ` · ${Math.round(classified.confidence * 100)}%`;
-    this.onStatus?.('tracking', `${label}${percent}`);
+    this.onStatus?.('tracking', `${label}${flashText ? '' : percent}`);
   }
 
   _handleLostHand(now) {
     this.lostFrames += 1;
     if (this.lostFrames <= 5) return;
+
+    // Losing the hand must never count as spreading the fingers.
+    this.pendingSpread = null;
 
     if (this.pinchLatched) {
       this.pinchLatched = false;
@@ -818,6 +894,8 @@ export class GestureController {
     this.candidate = STATES.NONE;
     this.lastPalmX = null;
     this.pinchLatched = false;
+    this.pendingSpread = null;
+    this.flash = null;
     this._handWasVisible = false;
     this.onHand?.({ active: false });
     this.onStatus?.('idle', '手势已关闭');

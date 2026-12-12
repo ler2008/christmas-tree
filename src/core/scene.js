@@ -79,6 +79,7 @@ export class ChristmasScene {
 
     this.handSpin = 0;
     this.autoSpeed = this.reducedMotion ? 0 : 0.042;
+    this.cloudFade = 1;
     this.dragVelocity = 0;
     this.dragging = false;
     this.dragMoved = 0;
@@ -360,12 +361,22 @@ export class ChristmasScene {
 
     this.handSpin = damp(this.handSpin, 0, 2.5, dt);
     this.dragVelocity = damp(this.dragVelocity, 0, 3.2, dt);
-    const rotationSpeed = this.autoSpeed + this.handSpin + this.dragVelocity;
+    // A scattered cloud reads as "alive" only when it turns faster than the
+    // tree does; the hand's own rotation stays at the same gain.
+    const idleSpin = this.autoSpeed * (this.tree.mode === 'scatter' ? 1.7 : 1);
+    const rotationSpeed = idleSpin + this.handSpin + this.dragVelocity;
 
     const ambientTime = this.reducedMotion ? time * 0.18 : time;
     this.tree.update(ambientTime, dt, rotationSpeed);
+    // Tree-only decorations dissolve with the tree; the dust dims behind the
+    // open photo wall so the photos own the foreground.
+    const treeFade = 1 - this.tree.morph;
+    this.ornaments.setFade(treeFade);
+    this.snowflakeOrnaments.setFade(treeFade);
     this.ornaments.update(this.tree.group.rotation.y, ambientTime);
     this.snowflakeOrnaments.update(this.tree.group.rotation.y, ambientTime);
+    this.cloudFade = damp(this.cloudFade, this.gallery?.isExpanded ? 0.46 : 1, 3.2, dt);
+    this.tree.setFade(this.cloudFade);
     this.star.update(ambientTime, this.reducedMotion);
     this.snow.update(ambientTime);
     this.flakes.update(ambientTime);

@@ -50,6 +50,7 @@ export function createOrnaments({ count = 40 } = {}) {
     roughness: 0.22,
     emissive: 0x2a1500,
     emissiveIntensity: 0.5,
+    transparent: true,
   });
 
   const mesh = new THREE.InstancedMesh(geometry, material, count);
@@ -90,6 +91,15 @@ export function createOrnaments({ count = 40 } = {}) {
     update(rotationY, time) {
       group.rotation.y = rotationY;
       material.emissiveIntensity = 0.46 + Math.sin(time * 0.7) * 0.08;
+    },
+    /**
+     * The little glass baubles only belong to the tree. Once it scatters they
+     * would hang in mid-air in the old cone shape, so they dissolve with it.
+     */
+    setFade(value) {
+      const fade = Math.max(0, Math.min(1, value));
+      material.opacity = fade;
+      group.visible = fade > 0.02;
     },
     dispose() {
       geometry.dispose();
