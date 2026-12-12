@@ -37,15 +37,17 @@
 
 ## 功能
 
-- **粒子圣诞树**：粉白锥体体积粒子 + 一条香槟金灯带（暖色灯泡），桌面端约 4.6 万粒子、移动端约 2.5 万；单次 `THREE.Points` 绘制。
+- **粒子圣诞树**：粉白锥体体积粒子 + 一条环绕树身的香槟金彩带（半透明金箔带 + 彩带上的闪烁粒子、暖色灯泡），桌面端约 4.6 万粒子、移动端约 2.5 万；单次 `THREE.Points` 绘制。
 - **封面艺术字**：主标题是 Great Vibes 手写体 “Merry Christmas”，香槟金渐变描金、外发光与缓慢流转的高光；封面上只保留标题和操作按钮。
 - **柔光层**：Bloom 半径加大配合树后暖色光晕与一层呼吸感的 CSS 柔光，粒子边缘由硬点变成带光晕的软点。
-- **圣诞装饰**：金黄 / 玫瑰 / 珍珠 / 绯红小球随机挂在锥面上，与照片球同一套材质语言。
+- **极光夜空**：黑色背景上叠了三道缓慢漂移的极光帘幕（青绿 → 蓝紫），带竖向光栅、随高度变淡，并避开左侧标题区；手机端自动降到 2 个噪声八度。
+- **雪花**：树上嵌着十几片白色六角雪花装饰（缓慢自转、轻微呼吸），空中还有一层较大的旋转雪花缓缓飘落，与细雪颗粒分层。
+- **圣诞装饰**：金黄 / 玫瑰 / 珍珠 / 绯红小球随机挂在锥面上；照片球也带金冠、短线与小松针簇，从枝条下垂落，与普通装饰球同一套材质语言。
 - **星尘模式**：张开手掌打散、握拳合拢，两个状态间平滑迁移，星尘状态有差速旋涡与自由浮动。
 - **发光相框**：Shader 绘制圆角发光边框，照片从中心缓动飞入，轻微上下漂浮。
 - **捏合查看**：指尖光标 → Raycaster 命中金色小球 → 小球展开成 2D 照片 → 松手收回。
 - **凝望模式**：鼠标点击金色小球也会展开成 2D 照片；`Esc` 或点击空白返回。
-- **氛围层**：树顶星芒、星空、飘雪、地面光斑、体积雾光、`UnrealBloomPass` 后处理。
+- **氛围层**：树顶星芒、星空、极光、飘雪、地面光斑、体积雾光、`UnrealBloomPass` 后处理。
 - **本地照片**：最多 20 张，手机可从相册或相机添加，桌面端支持多选 JPG / PNG / WebP / AVIF；浏览器内生成纹理，不上传服务器。
 - **音乐**：默认曲目 `It Came Upon a Midnight Clear` — Kevin MacLeod（incompetech.com），4:25 温馨钢琴与弦乐；支持播放/暂停、进度、音量、本地音频上传。
 - **响应式**：1440 / 1024 / 768 / 390 / 320 宽度均已完成布局检查。
@@ -110,8 +112,10 @@ pnpm build
 │   └── core/
 │       ├── scene.js              # 渲染器、相机、Bloom、逐帧更新
 │       ├── ParticleTree.js       # 树/星尘双地址、uMorph、GSAP 切换
+│       ├── ribbon.js             # 沿同一螺旋的半透明金箔彩带网格
 │       ├── decorations.js        # 锥面上的金/红/珍珠小装饰球
-│       ├── atmosphere.js         # 星空、雪、地面光斑、雾光、树顶星
+│       ├── snowflakes.js         # 六角雪花：树上装饰 + 空中旋转飘落
+│       ├── atmosphere.js         # 星空、极光、雪、地面光斑、雾光、树顶星
 │       ├── PhotoInteraction.js   # 金球、照片纹理、Raycaster、展开/收回
 │       ├── audio.js              # 预取、播放/暂停、进度、上传
 │       ├── GestureController.js  # MediaPipe 状态机、NDC、查看事件
@@ -140,8 +144,10 @@ index.html / styles.css
      main.js
         ├── ChristmasScene (scene.js)
         │     ├── ParticleTree (ParticleTree.js)
-        │     │     └── uMorph: tree ↔ scatter，单个 Points draw call
-        │     ├── atmosphere.js
+        │     │     ├── uMorph: tree ↔ scatter，单个 Points draw call
+        │     │     └── ribbon.js: 同一条螺旋上的金箔彩带
+        │     ├── atmosphere.js (aurora / snow / haze / star / backdrop)
+        │     ├── snowflakes.js (雪花装饰 + 旋转飘雪)
         │     └── EffectComposer + UnrealBloomPass
         ├── PhotoInteraction (PhotoInteraction.js)
         │     ├── 指尖 NDC → Raycaster
@@ -273,11 +279,14 @@ gsap.to(photo, {
 ```js
 tree: { height: 9.5, baseRadius: 3.55, turns: 5.65 }
 photos: { maxDesktop: 20, maxMobile: 20 }
-bloom: { strength: 0.72, radius: 0.6, threshold: 0.9 }
+bloom: { strength: 0.42, radius: 0.55, threshold: 1.0 }
+aurora: { intensityDesktop: 0.66, intensityMobile: 0.56 }
 gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 ```
 
-树的粉/白配色在 `src/core/ParticleTree.js` 的 `TREE_PALETTE` 中调整；小球命中容差在 `PhotoInteraction.pickNearestByScreen()`。
+树的粉/白配色在 `src/core/ParticleTree.js` 的 `TREE_PALETTE` 中调整；彩带宽度与金箔色在 `ribbonWidth` 与 `ribbon.js` 的片元着色器里；极光帘幕位置/色相在 `atmosphere.js` 的 `auroraFragment`；雪花尺寸/数量在 `snowflakes.js`。照片球的吊绳长度、球体大小与下垂角度在 `PhotoInteraction.js` 顶部的 `HANG_LENGTH / HANG_PROUD / HANG_TILT / ORB_SCALE_FACTOR`。
+
+小球命中容差在 `PhotoInteraction.pickNearestByScreen()`。
 
 ### 摄像头
 
@@ -294,6 +303,9 @@ gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 
 - 桌面 DPR 上限 2，移动端 1.8；移动端 Bloom 强度更低。
 - 粒子树一次 `THREE.Points` 绘制 4.6 万（桌面）/ 2.5 万（移动）个点；单点着色器只是圆形光晕，没有额外纹理采样。
+- 彩带是 720×2 段的单个加色网格（约 2.9k 三角形），与粒子共用同一螺旋参数；打散时随 `uOpacity` 一起淡出。
+- 极光是贴在相机前 30 单位的一整块屏幕四边形（`depthTest:false`、`renderOrder:-9`），始终位于树后；噪声八度桌面 4 / 手机 2，避免移动端每像素过载。
+- 雪花装饰是 16 个精灵，飘雪是另一层 `Points`（桌面 44 / 手机 26 片），轮换与漂移都在顶点/片元里完成，没有额外 CPU 计算。
 - 粒子树、雪、星空、地面各自是独立 `Points`；照片每张 2 个 mesh。
 - 手势识别在 Worker 中执行，不占用主线程渲染；识别循环与渲染循环解耦。
 - 命中检测只在渲染帧做最多 20 个金色小球 Raycaster，成本可忽略。
@@ -315,7 +327,9 @@ gestures: { detectIntervalMs: 72, pinchOn: 0.36, rotateSensitivity: 7.6 }
 - 状态机 → `ParticleTree` 打散/合拢、手部横移 → 旋转、`pinch` → `beginGrab` → 跟随 → 松手释放的链路通过事件注入测试；
 - 照片球挂在树冠上，捏合展开成 2D、松手收回；
 - **真实摄像头校准**：在可见 Edge 窗口中（不保存视频）确认 `OPEN` 连续 57 帧全部识别，`FIST` 42/57 帧识别（其余 15 帧为从张开到握拳的过渡），捏合单独测试中产生 23 个有效抓取帧；手指伸直判定已从“离手腕距离”改为“关节夹角”，避免手旋转时误判；
-- 已按最新要求移除 `VICTORY` 和 `THUMB_UP`：张开只打散、握拳只合拢、横移旋转、捏合只处理照片。
+- 已按最新要求移除 `VICTORY` 和 `THUMB_UP`：张开只打散、握拳只合拢、横移旋转、捏合只处理照片；
+- 本轮改动（彩带 / 雪花 / 极光 / 悬挂照片球）在 1280×800、768×1024、390×844 三档截图确认：金色彩带沿树身连续缠绕、雪花分层不遮挡标题、极光只在树后出现、照片球带金冠与吊绳垂落；
+- headless Chromium 中实测约 60–67 fps（1280×800、DPR 1），加入极光与彩带后未见掉帧。
 
 仍建议你本人在真实设备上确认：
 

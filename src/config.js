@@ -19,9 +19,13 @@ export const CONFIG = {
     maxDistance: 28,
   },
   bloom: {
-    strength: 0.72,
-    radius: 0.6,
-    threshold: 0.9,
+    strength: 0.42,
+    radius: 0.55,
+    threshold: 1.0,
+  },
+  aurora: {
+    intensityDesktop: 0.66,
+    intensityMobile: 0.56,
   },
   audio: {
     defaultTrack: 'audio/midnight-clear.mp3',

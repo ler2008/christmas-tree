@@ -64,6 +64,167 @@ export function createBackdrop() {
 }
 
 /* -------------------------------------------------------------------------- */
+/*                                   aurora                                   */
+/* -------------------------------------------------------------------------- */
+
+/*
+ * A camera-aligned sky layer drawn right after the backdrop. It uses
+ * depthTest:false and a low renderOrder, so it always sits behind the tree and
+ * never fights the additive particle depth. Three curtains drift sideways at
+ * different speeds, each combed into vertical rays and born from a wavy edge
+ * just above the horizon.
+ */
+const auroraVertex = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const auroraFragment = /* glsl */ `
+  uniform float uTime;
+  uniform float uIntensity;
+  uniform float uSeed;
+  uniform float uOctaves;
+  uniform vec3 uColorLow;
+  uniform vec3 uColorMid;
+  uniform vec3 uColorHigh;
+  varying vec2 vUv;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  // Octave count is a uniform so phones can run two instead of four.
+  float fbm(vec2 p) {
+    float value = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 4; i++) {
+      if (float(i) >= uOctaves) break;
+      value += amp * vnoise(p);
+      p = p * 2.03 + vec2(1.7, 9.2);
+      amp *= 0.5;
+    }
+    return value;
+  }
+
+  void main() {
+    float t = uTime;
+    vec2 uv = vUv;
+    float y = uv.y;
+
+    // The whole curtain breathes sideways very slowly.
+    float field = fbm(vec2(uv.x * 2.2 + uSeed, y * 0.6 + t * 0.013));
+    float drift = field - 0.5;
+    float x = uv.x + drift * 0.1 + (y - 0.5) * 0.2;
+
+    // Cheaper for the widths: wobble them off the same noise field instead of
+    // paying for three more fbm batches.
+    float w1 = 0.075 + 0.05 * (0.5 + 0.5 * sin(uv.x * 21.0 + field * 12.0 + t * 0.05));
+    float w2 = 0.12 + 0.08 * (0.5 + 0.5 * sin(uv.x * 13.0 - field * 9.0 + t * 0.04));
+    float w3 = 0.07 + 0.05 * (0.5 + 0.5 * sin(uv.x * 27.0 + field * 15.0 - t * 0.06));
+
+    float c1 = exp(-pow((x - 0.17) / w1, 2.0));
+    float c2 = exp(-pow((x - 0.52) / w2, 2.0));
+    float c3 = exp(-pow((x - 0.85) / w3, 2.0));
+    float curtain = c1 * 0.8 + c2 * 1.0 + c3 * 0.7;
+
+    // Vertical combs that shimmer upward through the veil.
+    float rays = 0.3 + 0.7 * vnoise(vec2(uv.x * 38.0 + uSeed * 13.0, y * 1.5 + t * 0.05));
+    rays *= 0.55 + 0.45 * vnoise(vec2(uv.x * 150.0 - t * 0.045, y * 2.4));
+
+    // Large-scale brightness variation: some stretches of sky glow, others rest.
+    float glowVar = 0.45 + 0.55 * smoothstep(0.18, 0.8, vnoise(vec2(uv.x * 1.9 + uSeed * 2.1, t * 0.012)));
+
+    // Born near the horizon, thinning out aloft.
+    float bottom = 0.34 + drift * 0.14;
+    float rise = smoothstep(bottom, bottom + 0.14, y);
+    float fade = 1.0 - smoothstep(0.84, 1.06, y);
+    float envelope = rise * fade;
+
+    // Keep the left side (hero lettering) calm.
+    float sideMask = mix(0.3, 1.0, smoothstep(0.05, 0.5, uv.x));
+
+    float alpha = curtain * rays * envelope * sideMask * glowVar * uIntensity;
+    alpha *= 0.86 + 0.14 * sin(t * 0.3);
+
+    vec3 color = mix(uColorLow, uColorMid, smoothstep(bottom, 0.62, y));
+    color = mix(color, uColorHigh, smoothstep(0.62, 1.0, y));
+    float hem = exp(-pow((y - bottom) * 8.0, 2.0)) * curtain;
+    color += uColorMid * hem * 0.6;
+
+    if (alpha < 0.0015) discard;
+    gl_FragColor = vec4(color, alpha * 0.7);
+  }
+`;
+
+export function createAurora({ intensity = 0.62, octaves = 4 } = {}) {
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  const material = new THREE.ShaderMaterial({
+    vertexShader: auroraVertex,
+    fragmentShader: auroraFragment,
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: intensity },
+      uOctaves: { value: octaves },
+      uSeed: { value: 3.7 },
+      uColorLow: { value: new THREE.Color('#0fd694') },
+      uColorMid: { value: new THREE.Color('#2fc4cc') },
+      uColorHigh: { value: new THREE.Color('#6a4fe0') },
+    },
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -9;
+  mesh.visible = false;
+
+  const offset = new THREE.Vector3();
+
+  return {
+    mesh,
+    updateCamera(camera) {
+      const distance = 30;
+      const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5) * distance;
+      mesh.scale.set(halfHeight * camera.aspect * 2.06, halfHeight * 2.06, 1);
+      mesh.position.copy(camera.position);
+      mesh.quaternion.copy(camera.quaternion);
+      offset.set(0, 0, -distance).applyQuaternion(camera.quaternion);
+      mesh.position.add(offset);
+      mesh.visible = true;
+    },
+    update(time) {
+      material.uniforms.uTime.value = time;
+    },
+    setIntensity(value) {
+      material.uniforms.uIntensity.value = value;
+    },
+    dispose() {
+      geometry.dispose();
+      material.dispose();
+    },
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /*                                 background                                 */
 /* -------------------------------------------------------------------------- */
 

@@ -8,6 +8,7 @@ import { CONFIG } from '../config.js';
 import { ParticleTree } from './ParticleTree.js';
 import { createOrnaments } from './decorations.js';
 import {
+  createAurora,
   createBackdrop,
   createGroundGlow,
   createHaze,
@@ -15,6 +16,7 @@ import {
   createStar,
   createStarfield,
 } from './atmosphere.js';
+import { createSnowflakeOrnaments, createSnowflakes } from './snowflakes.js';
 
 const damp = (current, target, lambda, dt) =>
   THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
@@ -99,6 +101,14 @@ export class ChristmasScene {
     this.backdrop = createBackdrop();
     this.scene.add(this.backdrop.mesh);
 
+    this.aurora = createAurora({
+      intensity: this.isMobile
+        ? CONFIG.aurora.intensityMobile
+        : CONFIG.aurora.intensityDesktop,
+      octaves: this.isMobile ? 2 : 4,
+    });
+    this.scene.add(this.aurora.mesh);
+
     this.starfield = createStarfield({ count: this.isMobile ? 850 : 1350 });
     this.scene.add(this.starfield.points);
 
@@ -125,11 +135,21 @@ export class ChristmasScene {
     this.ornaments = createOrnaments({ count: this.isMobile ? 36 : 64 });
     this.scene.add(this.ornaments.group);
 
+    this.snowflakeOrnaments = createSnowflakeOrnaments({
+      count: this.isMobile ? 10 : 16,
+    });
+    this.scene.add(this.snowflakeOrnaments.group);
+
     this.star = createStar();
     this.scene.add(this.star.group);
 
     this.snow = createSnow({ count: this.isMobile ? 620 : 1150 });
     this.scene.add(this.snow.points);
+
+    // Big shaped flakes drift in front of the tree; the small round snow above
+    // stays as depth dust behind them.
+    this.flakes = createSnowflakes({ count: this.isMobile ? 26 : 44 });
+    this.scene.add(this.flakes.points);
   }
 
   bindInteraction() {
@@ -239,6 +259,7 @@ export class ChristmasScene {
     const treeSpread = width <= 760 ? 1.15 : width <= 1024 ? 1.22 : 1.3;
     this.tree.group.scale.set(this.treeScale * treeSpread, this.treeScale, this.treeScale * treeSpread);
     this.ornaments.layout(this.centerX, this.treeScale, treeSpread);
+    this.snowflakeOrnaments.layout(this.centerX, this.treeScale, treeSpread);
 
     const treeTip = (CONFIG.tree.baseY + CONFIG.tree.height) * this.treeScale;
     this.star.group.position.set(this.centerX, treeTip + 0.34, 0.02);
@@ -254,6 +275,11 @@ export class ChristmasScene {
     this.snow.setPixelRatio(dpr);
     this.starfield.setPixelRatio(dpr);
     this.ground.setPixelRatio(dpr);
+    this.flakes.setPixelRatio(dpr);
+
+    this.aurora.setIntensity(
+      mobile ? CONFIG.aurora.intensityMobile : CONFIG.aurora.intensityDesktop,
+    );
 
     this.bloomPass.strength = mobile ? 0.7 : CONFIG.bloom.strength;
 
@@ -339,14 +365,18 @@ export class ChristmasScene {
     const ambientTime = this.reducedMotion ? time * 0.18 : time;
     this.tree.update(ambientTime, dt, rotationSpeed);
     this.ornaments.update(this.tree.group.rotation.y, ambientTime);
+    this.snowflakeOrnaments.update(this.tree.group.rotation.y, ambientTime);
     this.star.update(ambientTime, this.reducedMotion);
     this.snow.update(ambientTime);
+    this.flakes.update(ambientTime);
     this.starfield.update(time);
     this.backdrop.update(time);
     this.haze.update(time);
     this.ground.update(time);
 
     this.updateCamera(dt);
+    this.aurora.updateCamera(this.camera);
+    this.aurora.update(ambientTime);
     this.gallery?.update(time, dt, this.camera);
     this.composer.render();
 
@@ -380,10 +410,13 @@ export class ChristmasScene {
 
     this.tree.dispose();
     this.ornaments.dispose();
+    this.snowflakeOrnaments.dispose();
     this.star.dispose();
     this.snow.dispose();
+    this.flakes.dispose();
     this.starfield.dispose();
     this.backdrop.dispose();
+    this.aurora.dispose();
     this.haze.dispose();
     this.ground.dispose();
     this.composer.dispose();

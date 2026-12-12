@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { CONFIG } from '../config.js';
+import { createRibbon } from './ribbon.js';
 
 const vertexShader = /* glsl */ `
   uniform float uTime;
@@ -86,12 +87,12 @@ const TREE_PALETTE = [
   { color: new THREE.Color('#ffd9a0'), weight: 0.07 },
 ];
 
-const RIBBON_PALETTE = [
-  { color: new THREE.Color('#e8a04a'), weight: 0.3 },
-  { color: new THREE.Color('#f5cf8c'), weight: 0.3 },
-  { color: new THREE.Color('#fff0c8'), weight: 0.22 },
-  { color: new THREE.Color('#d97c34'), weight: 0.18 },
-];
+// Three tints sampled across the ribbon's width: a deep foil in the folds, a
+// warm face, and a near-white lit edge. Blending them across the band is what
+// makes the strip read as metal instead of a single flat gold line.
+const RIBBON_CORE = new THREE.Color('#dc7a1c');
+const RIBBON_FACE = new THREE.Color('#f6ab48');
+const RIBBON_HILITE = new THREE.Color('#ffdf9c');
 
 const BULB_COLOR = new THREE.Color('#fff4d6');
 
@@ -100,10 +101,7 @@ const CUMULATIVE_TREE = TREE_PALETTE.reduce((acc, entry) => {
   return acc;
 }, []);
 
-const CUMULATIVE_RIBBON = RIBBON_PALETTE.reduce((acc, entry) => {
-  acc.push((acc.at(-1) || 0) + entry.weight);
-  return acc;
-}, []);
+const clamp = THREE.MathUtils.clamp;
 
 function pickColor(palette, cumulative) {
   const roll = Math.random();
@@ -178,9 +176,14 @@ export class ParticleTree {
     };
 
     // Dense cone body. Most points sit near the silhouette, with a softer
-    // interior so the tree reads as volume rather than a hollow shell.
+    // interior so the tree reads as volume rather than a hollow shell. The
+    // height is sampled area-first (density ~ sqrt(1 - t)): a uniform sample
+    // piles the same number of points into the small crown radius as into the
+    // wide skirt, which washes the tip out.
+    const sampleHeight = (power = 1.6) => 1 - Math.pow(1 - Math.random(), 1 / power);
+
     for (let i = 0; i < bodyPoints; i += 1) {
-      let t = Math.pow(Math.random(), 1.08);
+      let t = sampleHeight();
       if (Math.random() < 0.07) t *= 0.18; // flared skirt at the base
       const angle = Math.random() * tau;
       const onSurface = Math.random() < 0.62;
@@ -198,31 +201,44 @@ export class ParticleTree {
       });
     }
 
-    // One continuous, deliberately thick garland. Every fifth bead is a warm
-    // bulb, which gives the tree the lit-string look of the reference photo.
+    // One continuous champagne ribbon. The band is sampled *across* the cone
+    // surface — vertical offsets that follow the cone's slope — so it reads as
+    // a strip of foil wrapping the tree rather than a dotted spiral. A slow
+    // undulation lets the ribbon ride over the branch layers instead of
+    // cutting through them, and every fifth bead is still a warm bulb.
+    const ribbonWidth = 0.66;
     for (let i = 0; i < ribbonPoints; i += 1) {
       const index = bodyPoints + i;
-      const t = Math.pow(Math.random(), 0.98);
+      const tBase = sampleHeight(1.5);
+      const band = (Math.random() - 0.5) * 2; // -1 .. 1 across the band
+      const edge = Math.abs(band);
+      const t = clamp(tBase + (band * ribbonWidth * 0.5) / settings.height, 0, 1);
+
+      const undulate =
+        Math.sin(tBase * 10.6 + 0.7) * 0.5 + Math.sin(tBase * 4.1 + 2.0) * 0.5;
       const angle =
-        t * settings.turns * 0.9 * tau +
-        (Math.random() - 0.5) * 0.38;
+        tBase * settings.turns * 0.94 * tau + undulate * 0.07 + (Math.random() - 0.5) * 0.05;
       const radius =
         settings.baseRadius * (1 - t) +
-        0.015 +
-        (Math.random() - 0.5) * 0.5;
+        0.055 +
+        undulate * 0.03 +
+        (Math.random() - 0.5) * 0.035;
+
+      const face = edge > 0.55 ? RIBBON_HILITE : RIBBON_FACE;
+      const ink = new THREE.Color().copy(RIBBON_CORE).lerp(face, 0.16 + edge * 0.52);
       const bulb = Math.random() < 0.05;
-      const sparkle = !bulb && Math.random() < 0.03;
+      const sparkle = !bulb && Math.random() < 0.035;
 
       writeParticle(index, t, angle, Math.max(0.03, radius), {
-        color: bulb ? BULB_COLOR : pickColor(RIBBON_PALETTE, CUMULATIVE_RIBBON),
+        color: bulb ? BULB_COLOR : ink,
         size: bulb
-          ? 1.1 + Math.random() * 0.7
+          ? 1.0 + Math.random() * 0.55
           : sparkle
-            ? 1.0 + Math.random() * 0.6
-            : 0.45 + Math.random() * 0.5,
-        glow: bulb ? 0.9 : sparkle ? 0.85 : 0.48 + Math.random() * 0.22,
-        yJitter: 0.18,
-        ripple: 0.55,
+            ? 0.95 + Math.random() * 0.5
+            : 0.48 + Math.random() * 0.4,
+        glow: bulb ? 0.82 : sparkle ? 0.8 : 0.32 + edge * 0.14 + Math.random() * 0.05,
+        yJitter: 0.03,
+        ripple: 0.35,
       });
     }
 
@@ -271,8 +287,14 @@ export class ParticleTree {
     this.points.frustumCulled = false;
     this.points.renderOrder = 2;
 
+    this.ribbon = createRibbon({
+      turns: settings.turns * 0.94,
+      width: ribbonWidth,
+      undulateAmp: 0.07,
+    });
+
     this.group = new THREE.Group();
-    this.group.add(this.points);
+    this.group.add(this.points, this.ribbon.mesh);
     this._morphTween = null;
   }
 
@@ -280,17 +302,25 @@ export class ParticleTree {
     const nextMode = mode === 'scatter' ? 'scatter' : 'tree';
     this.mode = nextMode;
     const target = nextMode === 'scatter' ? 1 : 0;
+    const duration = nextMode === 'scatter' ? 1.9 : 1.65;
     this._morphTween?.kill();
 
     if (animate) {
       this._morphTween = gsap.to(this.material.uniforms.uMorph, {
         value: target,
-        duration: nextMode === 'scatter' ? 1.9 : 1.65,
+        duration,
+        ease: 'power3.inOut',
+        overwrite: true,
+      });
+      gsap.to(this.ribbon.material.uniforms.uOpacity, {
+        value: 1 - target,
+        duration,
         ease: 'power3.inOut',
         overwrite: true,
       });
     } else {
       this.material.uniforms.uMorph.value = target;
+      this.ribbon.setOpacity(1 - target);
     }
 
     return this.mode;
@@ -302,6 +332,7 @@ export class ParticleTree {
 
   update(time, dt, rotationSpeed = 0) {
     this.material.uniforms.uTime.value = time;
+    this.ribbon.update(time);
     this.group.rotation.y += rotationSpeed * dt;
   }
 
@@ -315,7 +346,9 @@ export class ParticleTree {
 
   dispose() {
     this._morphTween?.kill();
+    gsap.killTweensOf(this.ribbon.material.uniforms.uOpacity);
     this.geometry.dispose();
     this.material.dispose();
+    this.ribbon.dispose();
   }
 }

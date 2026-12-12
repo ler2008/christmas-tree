@@ -120,7 +120,16 @@ const MOBILE_SLOTS = [
 ];
 
 const ORB_RADIUS = 0.36;
-const HANG_LENGTH = 0.72;
+// The cord is long enough to read as a hanging thread instead of a glued-on
+// cap, and the ball is big enough that the photo still reads at a distance.
+const HANG_LENGTH = 0.7;
+const ORB_SCALE_FACTOR = 1.2;
+// The cone narrows as it rises, so a ball hung straight down would sink into
+// the needles at its own height. The cord leans back into the tree instead, so
+// the ball dangles just in front of the branch layer, like a real ornament.
+const HANG_PROUD = 0.22;
+const HANG_TILT = -0.5;
+const HANG_DROP = HANG_LENGTH * Math.cos(HANG_TILT);
 
 const damp = (current, target, lambda, dt) =>
   THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
@@ -578,17 +587,53 @@ export class PhotoInteraction {
     hook.position.y = ORB_RADIUS * 1.1;
     hook.renderOrder = 12;
 
+    // Where the cord meets the branch: a small gold clasp plus a two-needle
+    // sprig. Without them the thread ends on nothing and the ball looks pasted
+    // in front of the tree instead of hung on it.
+    const clasp = new THREE.Mesh(
+      new THREE.SphereGeometry(ORB_RADIUS * 0.11, 10, 8),
+      capMaterial,
+    );
+    clasp.renderOrder = 12;
+
+    const sprigMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffc7d6,
+      metalness: 0.14,
+      roughness: 0.62,
+      emissive: 0x3a1a24,
+      emissiveIntensity: 0.5,
+    });
+    // A small fan of needles at the pivot: the cord is tied into a twig, not
+    // into thin air.
+    const sprig = new THREE.Group();
+    for (let i = 0; i < 5; i += 1) {
+      const length = ORB_RADIUS * (0.42 + (i % 3) * 0.12);
+      const needleGeometry = new THREE.ConeGeometry(ORB_RADIUS * 0.022, length, 4).translate(
+        0,
+        length * 0.5,
+        0,
+      );
+      const needle = new THREE.Mesh(needleGeometry, sprigMaterial);
+      const spread = -0.85 + i * 0.42;
+      needle.rotation.z = spread;
+      needle.renderOrder = 12;
+      sprig.add(needle);
+    }
+
+    // The cord lives in the swing pivot's space, starting inside the ball's cap
+    // so it stays connected no matter how big the ornament renders.
     const stringGeometry = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, ORB_RADIUS * 1.1, 0),
-      new THREE.Vector3(0, HANG_LENGTH, 0),
+      new THREE.Vector3(0, -ORB_RADIUS * 0.85, 0),
+      new THREE.Vector3(0, 0.015, 0),
     ]);
     const stringMaterial = new THREE.LineBasicMaterial({
-      color: 0xffd58a,
+      color: 0xffdca6,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.62,
       toneMapped: false,
     });
     const string = new THREE.Line(stringGeometry, stringMaterial);
+    string.renderOrder = 11;
 
     const glowMaterial = new THREE.SpriteMaterial({
       map: this.orbGlowTexture,
@@ -621,7 +666,8 @@ export class PhotoInteraction {
     spec.position.set(-ORB_RADIUS * 0.32, ORB_RADIUS * 0.36, ORB_RADIUS * 1.02);
     spec.renderOrder = 14;
 
-    orb.add(glow, sphere, string, cap, hook, disc, bezel, rim, spec);
+    orb.add(glow, sphere, cap, hook, disc, bezel, rim, spec);
+    swing.add(string, clasp, sprig);
     group.add(orb);
     group.renderOrder = 9;
     this.root.add(group);
@@ -645,6 +691,8 @@ export class PhotoInteraction {
       rim,
       string,
       spec,
+      clasp,
+      sprig,
       orbScale: 1,
       orbMaterials: [
         goldMaterial,
@@ -652,6 +700,7 @@ export class PhotoInteraction {
         bezelMaterial,
         rimMaterial,
         capMaterial,
+        sprigMaterial,
         stringMaterial,
         glowMaterial,
         specMaterial,
@@ -796,19 +845,23 @@ export class PhotoInteraction {
     const treeScale = this.scene.treeScale || 1;
     const tree = this.scene.tree;
     const spread = tree ? tree.group.scale.x / Math.max(0.001, treeScale) : 1;
-    const t = THREE.MathUtils.clamp(
-      (slot.y - settings.baseY) / settings.height,
-      0.05,
-      0.94,
+
+    // The pivot is where the branch really is: on the cone surface at the
+    // cord's top, so the thread ends in foliage instead of in mid-air.
+    const pivotY = slot.y + HANG_DROP / treeScale;
+    const tPivot = THREE.MathUtils.clamp(
+      (pivotY - settings.baseY) / settings.height,
+      0.06,
+      0.97,
     );
-    const radius = settings.baseRadius * (1 - t) * spread + 0.16;
+    const radius = settings.baseRadius * (1 - tPivot) * treeScale * spread + HANG_PROUD;
     const angle = slot.angle + rotation;
 
     return {
       x: this.centerX + Math.sin(angle) * radius,
-      // The slot marks where the bauble should sit; the cord pivot is one hang
-      // length above it so the ball hangs from a branch instead of floating.
-      y: slot.y * treeScale + HANG_LENGTH,
+      // The ball hangs straight down from that pivot; the cone's own slope makes
+      // it settle in the layer below the branch, like a real ornament.
+      y: slot.y * treeScale + HANG_DROP,
       z: Math.cos(angle) * radius,
       scale: slot.scale,
       tilt: 0,
@@ -819,7 +872,7 @@ export class PhotoInteraction {
     const slot = this.getSlotFor(index);
     const target = this.positionForSlot(slot);
     photo.base = { ...target };
-    photo.orbScale = target.scale * 1.25;
+    photo.orbScale = target.scale * ORB_SCALE_FACTOR;
     photo.anchor.tilt = target.tilt;
     photo.open = 0;
     photo.card.visible = false;
@@ -849,7 +902,7 @@ export class PhotoInteraction {
 
       if (!animate) {
         Object.assign(photo.anchor, target);
-        photo.orbScale = target.scale * 1.25;
+        photo.orbScale = target.scale * ORB_SCALE_FACTOR;
         photo.group.position.set(target.x, target.y, target.z);
         photo.card.scale.setScalar(0.001);
         return;
@@ -1292,7 +1345,7 @@ export class PhotoInteraction {
         photo.anchor.y += (target.y - photo.anchor.y) * follow;
         photo.anchor.z += (target.z - photo.anchor.z) * follow;
         photo.anchor.scale += (target.scale - photo.anchor.scale) * follow;
-        photo.orbScale += (target.scale * 1.25 - photo.orbScale) * follow;
+        photo.orbScale += (target.scale * ORB_SCALE_FACTOR - photo.orbScale) * follow;
         photo.anchor.tilt += (target.tilt - photo.anchor.tilt) * follow;
       }
 
@@ -1356,10 +1409,12 @@ export class PhotoInteraction {
 
       photo.group.position.set(photo.anchor.x, photo.anchor.y + bob, photo.anchor.z);
 
-      // Hanging baubles sway from the pivot at the top of the cord.
+      // Hanging baubles sway from the pivot at the top of the cord, leaning
+      // back into the tree so the ball sits proud of the branch layer.
       const sway = 1 - Math.min(1, open);
       photo.swing.rotation.z = Math.sin(time * 0.85 + photo.phase) * 0.06 * sway;
-      photo.swing.rotation.x = Math.cos(time * 0.64 + photo.phase * 1.3) * 0.032 * sway;
+      photo.swing.rotation.x =
+        HANG_TILT + Math.cos(time * 0.64 + photo.phase * 1.3) * 0.03 * sway;
 
       // Eased billboard: compute the yaw target on a probe, then slerp toward it
       // so a released frame settles naturally instead of snapping.
@@ -1400,9 +1455,7 @@ export class PhotoInteraction {
     this.photos.forEach((photo) => {
       gsap.killTweensOf(photo.anchor);
       gsap.killTweensOf(photo);
-      photo.frame.geometry.dispose();
-      photo.mesh.geometry.dispose();
-      photo.orb.traverse((child) => {
+      photo.group.traverse((child) => {
         if (child.geometry) child.geometry.dispose();
       });
       photo.orbMaterials.forEach((material) => material.dispose());
