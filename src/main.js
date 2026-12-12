@@ -69,9 +69,6 @@ const uiState = {
   lastHoverCheck: 0,
   demoTipShown: false,
   lastPinchHintAt: 0,
-  // A pinch that folds the wall produces the same release as the "分开"
-  // gesture; for a moment afterwards the release must not bloom it again.
-  suppressSpreadUntil: 0,
 };
 
 let calibRun = 0;
@@ -322,27 +319,31 @@ function closeGestures() {
 
 function handleGesture(event) {
   if (!event) return;
-  const now = performance.now();
   const scattered = scene.tree.mode === 'scatter';
   const display = gallery.display;
 
   switch (event.type) {
     case 'rotate':
-      // With the photo wall open the same hand motion slides through the
-      // carousel instead of spinning the tree behind it.
-      if (display === 'wall') gallery.rotateWall(event.deltaX * CONFIG.gestures.wallSensitivity);
-      else scene.addHandRotation(event.deltaX);
+      // In the photo view the hand does not scroll anything by itself: the
+      // pinch-drag is the switcher, so a loose hand cannot flip through photos
+      // while walking past the camera.
+      if (display !== 'wall') scene.addHandRotation(event.deltaX);
       break;
 
     case 'scatter':
       if (!scattered) {
         scene.tree.setMode('scatter');
-        showToast('打散 · 小球带着照片混进星尘 · 捏合选一张，分开就展开', 3600);
+        showToast('打散 · 小球混进星尘 · 捏合选一张，分开只展开那一张', 3600);
       }
       break;
 
     case 'gather':
-      if (scattered) {
+      // One gesture, one step: with a photo open a fist folds it back to the
+      // balls; a second fist gathers the whole tree.
+      if (display === 'wall') {
+        gallery.collapseWall();
+        showToast('收拢 · 照片变回小球', 1900);
+      } else if (scattered) {
         scene.tree.setMode('tree');
         showToast('合拢 · 星尘和照片重新回到树上', 2600);
       }
@@ -356,20 +357,15 @@ function handleGesture(event) {
         }
         break;
       }
-      if (display === 'wall') {
-        // 捏合 → 照片收成小球
-        gallery.collapseWall();
-        uiState.suppressSpreadUntil = now + 1000;
-        showToast('收拢 · 照片变回小球', 1900);
-      } else {
-        gallery.beginAim(event.ndc);
-      }
+      gallery.beginAim(event.ndc);
+      if (display === 'wall') showToast('捏合 · 左右移动换照片', 1700);
       break;
 
     case 'spread':
-      if (!scattered || now < uiState.suppressSpreadUntil) break;
+      // 分开 only blooms the photo of the ball that was picked. It is ignored
+      // in the photo view, where the photos are already open.
       if (display === 'drift' && gallery.expandWall()) {
-        showToast('分开 · 照片展开 · 移动手掌换一张', 2600);
+        showToast('分开 · 只展开这一张 · 捏合移动换照片', 2800);
       }
       break;
 
@@ -405,7 +401,7 @@ function toggleWall() {
     showToast('收拢 · 照片变回小球', 1800);
   } else {
     gallery.expandWall();
-    showToast('分开 · 照片展开 · 方向键换一张', 2200);
+    showToast('展开 · 方向键换一张 · 再按 E 收回', 2400);
   }
 }
 
@@ -581,16 +577,23 @@ async function init() {
           setPickerHud(false);
           return;
         }
+        // The tip is the whole instruction book for the hand: what a pinch does
+        // depends on whether a photo is open.
         const tip = wall
-          ? '捏合收回小球 · 移动换照片'
+          ? gallery.isAiming
+            ? '移动换照片 · 松手留下这张'
+            : '捏合移动换照片 · 握拳收回'
           : gallery.isAiming
-            ? '松开手指 · 展开照片'
-            : '捏合选择 · 分开展开';
+            ? '松手或分开 · 只展开这一张'
+            : '捏合选择 · 分开展开这一张';
         setPickerHud(true, { index, total, name: photo.name, tip });
       },
       onCountChange: setMemoryCount,
     });
     scene.setGallery(gallery);
+    // The scene resized before it had a gallery, so hand the current layout
+    // over now: on a phone that is what shrinks the cloud to fit the frame.
+    gallery.handleResize(scene.getLayout());
 
     audio = new AudioManager();
     audio.addEventListener('statechange', (event) => syncAudio(event.detail));
@@ -613,8 +616,9 @@ async function init() {
       const files = [];
       for (let i = 1; i <= 20; i += 1) {
         const name = `memory-${String(i).padStart(2, '0')}.jpg`;
-        const url = new URL(`../captures/photos/${name}`, import.meta.url).href;
-        const response = await fetch(url).catch(() => null);
+        // A plain dev-server path, not a bundled asset URL: the production
+        // build must not carry the test photos.
+        const response = await fetch(`/captures/photos/${name}`).catch(() => null);
         if (response?.ok) {
           const blob = await response.blob();
           files.push(new File([blob], name, { type: 'image/jpeg' }));
@@ -651,6 +655,130 @@ async function init() {
 
     window.__NOEL_READY__ = true;
     window.__NOEL__ = { scene, gallery, audio, gesture };
+
+    // Dev-only: drive the gesture router and the photo view without a camera,
+    // so the pinch-aim → spread → pinch-switch loop can be verified in a
+    // browser test. `import.meta.env.DEV` is false in a production build.
+    if (import.meta.env.DEV) {
+      const wait = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+      // `?selftest` walks the whole hand loop without a camera: pick a ball,
+      // spread its photo, pinch-drag through the photos, fold it back, gather.
+      // The result is written into the page so a browser check can read it.
+      const runSelfTest = async () => {
+        const dev = window.__NOEL_DEV__;
+        const lines = [];
+        const expect = (name, ok, detail = '') =>
+          lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
+
+        try {
+          await wait(600);
+          dev.gesture({ type: 'scatter' });
+          await wait(700);
+          let state = dev.state();
+          expect('scatter opens the cloud', state.mode === 'scatter' && state.display === 'drift', `mode=${state.mode} display=${state.display}`);
+          expect('every photo is a ball in the cloud', state.visibleCards === state.total);
+
+          const target = gallery.photos[Math.min(3, gallery.photos.length - 1)];
+          const point = dev.ndcOf(target);
+          dev.hand(point.x, point.y, true);
+          dev.gesture({ type: 'grabstart', ndc: point });
+          await wait(140);
+          state = dev.state();
+          expect('pinching picks the ball under the hand', state.selected === target.id && state.aiming);
+
+          const other = gallery.photos[(gallery.photos.indexOf(target) + 2) % gallery.photos.length];
+          const otherPoint = dev.ndcOf(other);
+          dev.hand(otherPoint.x, otherPoint.y, true);
+          await wait(360);
+          state = dev.state();
+          expect('moving the hand re-aims at another ball', state.selected === other.id, `selected=${state.selected}`);
+
+          dev.gesture({ type: 'grabend' });
+          dev.gesture({ type: 'spread' });
+          await wait(520);
+          state = dev.state();
+          expect(
+            'spread opens exactly the picked photo',
+            state.display === 'wall' && state.index === gallery.photos.indexOf(other),
+            `display=${state.display} index=${state.index}`,
+          );
+          expect('the photo view shows one card', state.visibleCards === 1, `${state.visibleCards} visible`);
+          expect('the page switches to photo mode', document.body.classList.contains('is-wall'));
+
+          const base = dev.state().index;
+          dev.hand(0.1, 0, true);
+          dev.gesture({ type: 'grabstart', ndc: { x: 0.1, y: 0 } });
+          dev.hand(0.5, 0, true);
+          await wait(520);
+          state = dev.state();
+          expect(
+            'a pinch-drag steps through the photos',
+            state.index === (base + 2) % state.total,
+            `index=${state.index} base=${base} total=${state.total}`,
+          );
+
+          dev.hand(0.4, 0, true);
+          await wait(320);
+          state = dev.state();
+          expect('a small hand drift does not flip the photo', state.index === (base + 2) % state.total);
+          dev.gesture({ type: 'grabend' });
+
+          dev.gesture({ type: 'gather' });
+          await wait(420);
+          state = dev.state();
+          expect('a fist folds the photo back to the balls', state.display === 'drift' && state.mode === 'scatter', `display=${state.display}`);
+
+          dev.gesture({ type: 'gather' });
+          await wait(520);
+          state = dev.state();
+          expect('a second fist gathers the tree', state.mode === 'tree' && state.display === 'hanging', `mode=${state.mode}`);
+        } catch (error) {
+          lines.push(`FAIL threw — ${error?.message || error}`);
+        }
+
+        const passed = lines.every((line) => line.startsWith('ok'));
+        const pre = document.createElement('pre');
+        pre.id = 'selftest';
+        pre.textContent = `${passed ? 'PASS' : 'FAIL'}\n${lines.join('\n')}`;
+        pre.style.cssText =
+          'position:fixed;left:10px;top:10px;z-index:9999;max-width:92vw;max-height:92vh;overflow:auto;' +
+          'background:rgba(0,0,0,.86);color:#fff;font:11px/1.6 monospace;padding:10px;border-radius:8px';
+        document.body.append(pre);
+        document.body.dataset.selftest = passed ? 'pass' : 'fail';
+      };
+
+      window.__NOEL_DEV__ = {
+        gesture: handleGesture,
+        state: () => ({
+          display: gallery.display,
+          index: gallery.carouselIndex,
+          total: gallery.photos.length,
+          selected: gallery.selectedId,
+          aiming: gallery.isAiming,
+          mode: scene.tree.mode,
+          visibleCards: gallery.photos.filter((photo) => photo.targetOpacity > 0.5).length,
+        }),
+        beginAim: (x, y = 0) => gallery.beginAim({ x, y }),
+        aimAt: (x, y = 0) => gallery.updateAim({ x, y }),
+        endAim: () => gallery.endAim(),
+        expand: () => gallery.expandWall(),
+        hand: (x, y = 0, pinching = false) =>
+          gallery.setHand({ active: true, ndc: { x, y }, aimNdc: { x, y }, pinching }),
+        handOff: () => gallery.setHand({ active: false }),
+        ndcOf: (photo) => {
+          const point = photo.group.position.clone().project(gallery.camera);
+          return { x: point.x, y: point.y };
+        },
+      };
+
+      // `?selftest` walks the whole hand loop head-lessly: pick a ball, spread
+      // its photo, pinch-drag through the photos, fold it back, gather. The
+      // result is written into the page so a browser check can read it.
+      if (new URLSearchParams(location.search).has('selftest')) {
+        runSelfTest();
+      }
+    }
   } catch (error) {
     console.error('Could not light the tree:', error);
     dom.loader.innerHTML = `

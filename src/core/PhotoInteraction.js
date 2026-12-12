@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { CONFIG } from '../config.js';
-import { WALL, cloudAnchors, ringDelta, wallPose } from './gallery-layout.js';
+import { WALL, cloudAnchors, cloudFit, ringDelta, snapStep, wallPose } from './gallery-layout.js';
 
 const PHOTO_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -147,7 +147,13 @@ const AIM_TOLERANCE = 0.17;
 // Once a ball is targeted it keeps the target until another ball is clearly
 // closer. Without this the picker flickers between two neighbours.
 const AIM_STICKY = 1.5;
-const WALL_ORB_SCALE = 1.15;
+// A new ball only takes over after it has been the nearest one for this long:
+// the hand crosses other balls on its way to the one it wants.
+const AIM_DWELL = 0.09;
+// Hand travel (NDC) that steps the single-photo view to the next photo. This is
+// the same snap the ball picker has: a hovering hand stays on its photo, a
+// deliberate sweep steps card by card.
+const WALL_AIM_STEP = 0.16;
 
 const damp = (current, target, lambda, dt) =>
   THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
@@ -446,10 +452,17 @@ export class PhotoInteraction {
     this.aiming = false;
     this.selectedId = null;
     this.carouselIndex = 0;
-    this.wallAngle = 0;
     this.anchors = cloudAnchors(this.maxPhotos);
+    // xz/y fit the frame: 1/1 on desktop, squeezed and stretched on a phone,
+    // where the same ellipsoid would put most of the twenty balls off-frame.
+    this.cloudScale = 1;
+    this.cloudScaleY = 1;
     this.time = 0;
-    this._wallOffset = 0;
+    // Where the hand was when the current photo became the front one; the step
+    // snap in `updateAim` measures against it.
+    this.wallAim = { anchorX: 0 };
+    this.aimCandidate = null;
+    this.aimCandidateSince = 0;
 
     this.raycaster = new THREE.Raycaster();
     this.handActive = false;
@@ -907,7 +920,10 @@ export class PhotoInteraction {
     // Regenerate for the *current* count: four balls taken from a 20-point
     // sphere would all land in the top band. Spreading only the real number
     // keeps a 4-photo demo as even as a full set.
-    this.anchors = cloudAnchors(count);
+    this.anchors = cloudAnchors(count, {
+      scale: this.cloudScale,
+      scaleY: this.cloudScaleY,
+    });
     this.photos.forEach((photo, index) => {
       const anchor = this.anchors[index % this.anchors.length];
       photo.cloud = anchor;
@@ -1249,6 +1265,7 @@ export class PhotoInteraction {
     if (next === 'hanging') {
       this.expanded = false;
       this.aiming = false;
+      this.aimCandidate = null;
       this.selectedId = null;
       this.photos.forEach((photo) => {
         photo.focused = false;
@@ -1260,6 +1277,8 @@ export class PhotoInteraction {
       this.onFocusChange?.(false);
       this.onSelect?.(false);
     } else if (next === 'drift') {
+      this.aiming = false;
+      this.aimCandidate = null;
       this.photos.forEach((photo) => {
         photo.focused = false;
         photo.targetSelected = 0;
@@ -1270,6 +1289,7 @@ export class PhotoInteraction {
       this.onFocusChange?.(false);
     } else {
       this.aiming = false;
+      this.aimCandidate = null;
       this.photos.forEach((photo) => {
         photo.focused = false;
         photo.orbitReadyAt = 0;
@@ -1296,9 +1316,9 @@ export class PhotoInteraction {
     const dz = -anchor.x * sin + anchor.z * cos;
 
     // A slow float in the cloud's own frame so the balls are not a rigid cage.
-    const driftX = Math.sin(time * 0.38 + photo.cloudPhase * 6.283) * 0.42;
-    const driftY = Math.cos(time * 0.31 + photo.cloudPhase * 5.1) * 0.3;
-    const driftZ = Math.cos(time * 0.34 + photo.cloudPhase * 4.2) * 0.36;
+    const driftX = Math.sin(time * 0.38 + photo.cloudPhase * 6.283) * 0.42 * this.cloudScale;
+    const driftY = Math.cos(time * 0.31 + photo.cloudPhase * 5.1) * 0.3 * this.cloudScaleY;
+    const driftZ = Math.cos(time * 0.34 + photo.cloudPhase * 4.2) * 0.36 * this.cloudScale;
 
     return {
       x: this.centerX + dx + driftX,
@@ -1309,56 +1329,61 @@ export class PhotoInteraction {
     };
   }
 
-  /** One card of the cover-flow, in world space. */
+  /** The single photo of the photo view, in world space. */
   positionForWall(photo, index) {
     const count = Math.max(1, this.photos.length);
-    // The residual angle between slots is folded into `delta` so the carousel
-    // slides continuously instead of stepping.
-    const delta = ringDelta(index, this.carouselIndex, count) + this.wallAngle / WALL.step;
+    const delta = ringDelta(index, this.carouselIndex, count);
     const pose = wallPose(delta, {
       radius: WALL.radius,
       height: WALL.height,
       compact: this.isMobile,
     });
     return {
-      // The wall is centred on the viewer, not on the tree axis: on desktop the
-      // tree itself sits right of centre to leave room for the title.
+      // The photo view is centred on the viewer, not on the tree axis: on
+      // desktop the tree itself sits right of centre to leave room for the title.
       x: pose.x,
       y: pose.y,
       z: pose.z,
-      scale: Math.min(1.4, WALL_ORB_SCALE * pose.scale),
+      scale: pose.scale,
       tilt: 0,
       present: pose.present,
       visible: pose.visible,
     };
   }
 
-  /** Bloom the balls into the photo wall. */
-  expandWall() {
+  /**
+   * "分开" — bloom exactly the photo of the ball the hand picked.
+   *
+   * The spread gesture is the release of a pinch, so there is normally a
+   * selection already; without one (keyboard, a click) the nearest ball to the
+   * hand is what the user was pointing at.
+   */
+  expandWall(ndc) {
     if (this.display !== 'drift' || !this.photos.length) return false;
-    const index = Math.max(0, this.photos.findIndex((photo) => photo.id === this.selectedId));
-    this.carouselIndex = index;
-    this.wallAngle = 0;
+    const chosen =
+      this.photos.find((photo) => photo.id === this.selectedId) ||
+      this.pickBall(ndc ?? this.smoothHand) ||
+      this.photos[0];
+    this.carouselIndex = this.photos.indexOf(chosen);
     this.expanded = true;
     this.aiming = false;
     this.display = 'wall';
-    this.selectedId = this.photos[index]?.id ?? this.photos[0].id;
+    this.selectedId = chosen.id;
     this.photos.forEach((photo) => {
-      photo.targetOpacity = 1;
-      photo.targetSelected = photo.id === this.selectedId ? 1 : 0;
+      photo.targetOpacity = photo.id === chosen.id ? 1 : 0;
+      photo.targetSelected = photo.id === chosen.id ? 1 : 0;
       this.setOpen(photo, 1);
     });
     this.emitSelection('expand');
     return true;
   }
 
-  /** Fold the wall back into the cloud. */
+  /** Fold the photo view back into the cloud. */
   collapseWall() {
     if (this.display !== 'wall') return false;
     const front = this.photos[this.carouselIndex];
     this.expanded = false;
     this.display = 'drift';
-    this.wallAngle = 0;
     if (front) this.selectedId = front.id;
     this.photos.forEach((photo) => {
       photo.targetOpacity = 1;
@@ -1369,42 +1394,38 @@ export class PhotoInteraction {
     return true;
   }
 
-  /** Rotate the carousel by `slots` (fractional). Hand movement drives this. */
-  rotateWall(slots) {
-    if (this.display !== 'wall' || !this.photos.length) return;
-    this.wallAngle += slots * WALL.step;
-    // Keep the offset inside half a slot by walking the front index instead, so
-    // the geometry never depends on a runaway angle.
-    while (this.wallAngle > WALL.step * 0.5) {
-      this.wallAngle -= WALL.step;
-      this.carouselIndex = (this.carouselIndex + 1) % this.photos.length;
-    }
-    while (this.wallAngle < -WALL.step * 0.5) {
-      this.wallAngle += WALL.step;
-      this.carouselIndex = (this.carouselIndex - 1 + this.photos.length) % this.photos.length;
-    }
-    const front = this.photos[this.carouselIndex];
-    if (front && front.id !== this.selectedId) {
-      this.selectedId = front.id;
-      this.photos.forEach((photo) => {
-        photo.targetSelected = photo.id === front.id ? 1 : 0;
-      });
-      this.emitSelection('rotate');
-    }
+  /**
+   * Show one specific photo (wrapping around the ring). The outgoing card
+   * slides away while the incoming one slides in — `positionForWall` derives
+   * both from the same index.
+   */
+  stepWall(index, source = 'rotate') {
+    if (this.display !== 'wall' || !this.photos.length) return false;
+    const total = this.photos.length;
+    const next = ((index % total) + total) % total;
+    if (next === this.carouselIndex) return false;
+    this.carouselIndex = next;
+    this.selectedId = this.photos[next].id;
+    this.photos.forEach((photo) => {
+      photo.targetSelected = photo.id === this.selectedId ? 1 : 0;
+      photo.targetOpacity = photo.id === this.selectedId ? 1 : 0;
+    });
+    this.emitSelection(source);
+    return true;
   }
 
-  /** Put a specific photo at the front of the carousel. */
+  /** Arrow keys / wheel: step the photo view by whole photos. */
+  rotateWall(slots) {
+    const steps = Math.sign(slots);
+    if (!steps) return false;
+    return this.stepWall(this.carouselIndex + steps, 'rotate');
+  }
+
+  /** Put a specific photo at the front of the photo view. */
   centerWall(id) {
     const index = this.photos.findIndex((photo) => photo.id === id);
     if (index < 0) return false;
-    this.carouselIndex = index;
-    this.wallAngle = 0;
-    this.selectedId = id;
-    this.photos.forEach((photo) => {
-      photo.targetSelected = photo.id === id ? 1 : 0;
-    });
-    this.emitSelection('pick');
-    return true;
+    return this.stepWall(index, 'pick');
   }
 
   /**
@@ -1429,10 +1450,28 @@ export class PhotoInteraction {
     return best;
   }
 
+  /**
+   * Start aiming. In the cloud this adopts the ball under the finger right
+   * away (the pinch itself is the confirmation); in the photo view it starts
+   * tracking the hand against the current photo, because a pinch there means
+   * "let me flip through these".
+   */
   beginAim(ndc) {
-    if (this.display !== 'drift' || !this.photos.length) return false;
+    if (!this.photos.length) return false;
+    const point = ndc ?? this.smoothHand;
+
+    if (this.display === 'wall') {
+      this.aiming = true;
+      this.wallAim = { anchorX: point.x };
+      // Refresh the hint: a pinch in the photo view means "flip through", not
+      // "pick a ball".
+      this.emitSelection('aim');
+      return true;
+    }
+
+    if (this.display !== 'drift') return false;
     this.aiming = true;
-    const target = this.pickBall(ndc ?? this.smoothHand);
+    const target = this.pickBall(point);
     if (target) this.setSelected(target.id, 'aim');
     else if (!this.selectedId) this.setSelected(this.photos[0].id, 'aim');
     return true;
@@ -1440,14 +1479,51 @@ export class PhotoInteraction {
 
   updateAim(ndc) {
     if (!this.aiming) return null;
-    const target = this.pickBall(ndc ?? this.smoothHand);
-    if (target && target.id !== this.selectedId) this.setSelected(target.id, 'aim');
-    return target;
+    const point = ndc ?? this.smoothHand;
+
+    if (this.display === 'wall') {
+      const step = snapStep({
+        index: this.carouselIndex,
+        x: point.x,
+        anchorX: this.wallAim.anchorX,
+        step: WALL_AIM_STEP,
+        count: this.photos.length,
+      });
+      if (step.steps) {
+        this.wallAim.anchorX = step.anchorX;
+        this.stepWall(step.index, 'aim');
+      }
+      return this.photos[this.carouselIndex] ?? null;
+    }
+
+    if (this.display !== 'drift') return null;
+    const target = this.pickBall(point);
+    if (!target) return null;
+    if (target.id === this.selectedId) {
+      this.aimCandidate = null;
+      return target;
+    }
+    // Do not jump the moment another ball is marginally nearer: the hand is
+    // probably travelling across it. Adopt it only once it has been the nearest
+    // for a moment, which is what makes the picker feel like a magnet.
+    if (this.aimCandidate !== target.id) {
+      this.aimCandidate = target.id;
+      this.aimCandidateSince = this.time;
+      return null;
+    }
+    if (this.time - this.aimCandidateSince >= AIM_DWELL) {
+      this.aimCandidate = null;
+      this.setSelected(target.id, 'aim');
+      return target;
+    }
+    return null;
   }
 
   endAim() {
     if (!this.aiming) return false;
     this.aiming = false;
+    this.aimCandidate = null;
+    if (this.display === 'wall') this.emitSelection('endAim');
     return true;
   }
 
@@ -1474,6 +1550,17 @@ export class PhotoInteraction {
     this.isMobile = layout.mobile;
     this.camera = layout.camera;
     this.maxPhotos = this.isMobile ? CONFIG.photos.maxMobile : CONFIG.photos.maxDesktop;
+
+    // The cloud has to fit the frame, and the phone frame is half as wide.
+    // `camera.position.z` is the distance the camera sits back at.
+    const tan = Math.tan((this.camera.fov * Math.PI) / 360);
+    const depth = Math.max(4, this.camera.position.z);
+    const fit = cloudFit({
+      halfWidth: depth * tan * this.camera.aspect,
+      halfHeight: depth * tan,
+    });
+    this.cloudScale = fit.xz;
+    this.cloudScaleY = fit.y;
     this.refreshCloudAnchors();
 
     this.photos.forEach((photo, index) => {
@@ -1512,8 +1599,13 @@ export class PhotoInteraction {
     const active = Boolean(hand.active);
     this.handActive = active;
 
+    // While pinching, the hand aims with the thumb/index contact point, not
+    // with the (bent) index tip: measured on the recorded sessions, that point
+    // is about twice as steady on screen.
+    const point = hand.pinching ? hand.aimNdc ?? hand.ndc : hand.ndc;
+
     if (active) {
-      this.handNdc.set(hand.ndc?.x ?? 0, hand.ndc?.y ?? 0);
+      this.handNdc.set(point?.x ?? 0, point?.y ?? 0);
       if (!this._hadHand) {
         this.smoothHand.copy(this.handNdc);
         this._hadHand = true;
@@ -1524,6 +1616,7 @@ export class PhotoInteraction {
       this.hoveredId = null;
       this.cursor.visible = false;
       this.aiming = false;
+      this.aimCandidate = null;
     }
   }
 
@@ -1564,7 +1657,7 @@ export class PhotoInteraction {
     this.smoothHand.y += (this.handNdc.y - this.smoothHand.y) * smooth;
 
     const ballHit = this.display === 'drift' ? this.pickBall(this.smoothHand) : null;
-    const meshHit = this.display === 'drift' ? null : this.pickAtNdc(this.smoothHand);
+    const meshHit = this.display === 'hanging' ? this.pickAtNdc(this.smoothHand) : null;
 
     if (this.aiming) this.updateAim(this.smoothHand);
 

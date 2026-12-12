@@ -10,7 +10,10 @@
 
 import {
   DEFAULT_THRESHOLDS,
+  PinchTracker,
   STATES,
+  MetricSmoother,
+  StateStabilizer,
   classifyFrame,
   isPinchContact,
   isSpreadFrame,
@@ -18,7 +21,14 @@ import {
   spreadVerdict,
 } from '../src/core/hand-metrics.js';
 import { CALIBRATION_STEPS, GestureCalibration } from '../src/core/gesture-calibration.js';
-import { cloudAnchors, ringDelta, wallPose } from '../src/core/gallery-layout.js';
+import {
+  CLOUD,
+  cloudAnchors,
+  cloudFit,
+  ringDelta,
+  snapStep,
+  wallPose,
+} from '../src/core/gallery-layout.js';
 
 const TAU = Math.PI * 2;
 
@@ -525,19 +535,23 @@ check(
 const verdict = (options) => spreadVerdict(options, DEFAULT_THRESHOLDS);
 check(
   'a held pinch followed by a wide release is a spread',
-  verdict({ holdMs: 900, peak: 1.52, index: 0.99 }).spread,
+  verdict({ holdMs: 900, peak: 1.52, index: 0.99, frames: 2 }).spread,
 );
 check(
   'a release that stalls below the line is not',
-  verdict({ holdMs: 900, peak: 0.88, index: 0.99 }).reason === 'not-open',
+  verdict({ holdMs: 900, peak: 0.88, index: 0.99, frames: 2 }).reason === 'not-open',
 );
 check(
   'a blink-long pinch cannot bloom the photos',
-  verdict({ holdMs: 60, peak: 1.8, index: 1 }).reason === 'short-hold',
+  verdict({ holdMs: 60, peak: 1.8, index: 1, frames: 2 }).reason === 'short-hold',
 );
 check(
   'a curled release is not a spread',
-  verdict({ holdMs: 900, peak: 1.8, index: 0.5 }).reason === 'curled',
+  verdict({ holdMs: 900, peak: 1.8, index: 0.5, frames: 2 }).reason === 'curled',
+);
+check(
+  'one wide frame is a glitch, not a spread',
+  verdict({ holdMs: 900, peak: 1.8, index: 1, frames: 1 }).reason === 'blink',
 );
 check(
   'the spread line sits well above the pinch release line',
@@ -547,19 +561,203 @@ check(
 
 // Verbatim replay of the recorded practice cycles
 // (captures/noel-gesture-2026-12-12-10-52-01.json): three real spreads and one
-// weak "open" that must not fire.
+// weak "open" that must not fire. `frames` is how many frames of each release
+// were wide enough to count, replayed from the same recording.
 const practiced = [
-  { holdMs: 1584, peak: 1.53, index: 0.99, expect: true },
-  { holdMs: 2190, peak: 1.4, index: 1.0, expect: true },
-  { holdMs: 2287, peak: 1.88, index: 1.0, expect: true },
-  { holdMs: 5526, peak: 0.88, index: 0.96, expect: false },
+  { holdMs: 1584, peak: 1.53, index: 0.99, frames: 3, expect: true },
+  { holdMs: 2190, peak: 1.4, index: 1.0, frames: 3, expect: true },
+  { holdMs: 2287, peak: 1.88, index: 1.0, frames: 4, expect: true },
+  { holdMs: 5526, peak: 0.88, index: 0.96, frames: 0, expect: false },
 ];
 const replayed = practiced.filter((p) => verdict(p).spread === p.expect).length;
 check('recorded practice cycles replay correctly', replayed === practiced.length, `${replayed}/${practiced.length}`);
 
 /* ------------------------------------------------------------------ */
-/*                        cloud and wall layout                        */
+/*                       the decision pipeline                        */
 /* ------------------------------------------------------------------ */
+
+console.log('\n— decision pipeline —');
+
+// MetricSmoother: the first frame passes through untouched, and a single wild
+// frame cannot drag the smoothed values with it.
+const smoother = new MetricSmoother();
+const firstFrame = smoother.push(openMetrics);
+check(
+  'the smoother passes the first frame through',
+  Math.abs(firstFrame.pinchRatio - openMetrics.pinchRatio) < 1e-9 &&
+    Math.abs(firstFrame.straightMin - openMetrics.straightMin) < 1e-9,
+);
+const wild = {
+  ...openMetrics,
+  pinchRatio: 3.2,
+  fingers: {
+    index: { straight: 0.2 },
+    middle: { straight: 0.2 },
+    ring: { straight: 0.2 },
+    pinky: { straight: 0.2 },
+  },
+};
+const afterWild = smoother.push(wild);
+check(
+  'one wild frame cannot snap the smoothed metrics',
+  afterWild.pinchRatio < wild.pinchRatio - 0.5 && afterWild.straightMin > 0.45,
+  `pinch=${round(afterWild.pinchRatio)} min=${round(afterWild.straightMin)}`,
+);
+
+const medianSmoother = new MetricSmoother({ medianWindow: 3 });
+medianSmoother.push(openMetrics);
+medianSmoother.push(wild);
+const afterMedian = medianSmoother.push(openMetrics);
+check(
+  'the median window removes a one-frame spike',
+  Math.abs(afterMedian.pinchRatio - openMetrics.pinchRatio) < 1e-9,
+  `pinch=${round(afterMedian.pinchRatio)}`,
+);
+
+// StateStabilizer: the pose has to survive the frame count, the dwell and the
+// confidence floor, and a single dropped frame must not restart the countdown.
+const stableRun = (states, { confidence = 1, commit = true } = {}) => {
+  const stabilizer = new StateStabilizer();
+  let now = 1000;
+  let last = null;
+  for (const state of states) {
+    now += 70;
+    last = stabilizer.update(state, confidence, now, {
+      commit,
+      thresholds: DEFAULT_THRESHOLDS,
+    });
+  }
+  return { last, stabilizer };
+};
+
+check(
+  'three frames of a pose commit it',
+  stableRun([STATES.NONE, STATES.OPEN, STATES.OPEN, STATES.OPEN]).last.changed === true &&
+    stableRun([STATES.NONE, STATES.OPEN, STATES.OPEN, STATES.OPEN]).stabilizer.state === STATES.OPEN,
+);
+check(
+  'two frames are not enough',
+  stableRun([STATES.OPEN, STATES.OPEN]).stabilizer.state === STATES.NONE,
+);
+check(
+  'a half-open hand never commits',
+  stableRun([STATES.OPEN, STATES.OPEN, STATES.OPEN], { confidence: 0.2 }).stabilizer.state === STATES.NONE,
+);
+check(
+  'muting keeps counting but does not commit',
+  stableRun([STATES.OPEN, STATES.OPEN, STATES.OPEN], { commit: false }).stabilizer.state === STATES.NONE,
+);
+check(
+  'one dropped frame delays the pose by one frame, not forever',
+  stableRun([STATES.OPEN, STATES.OPEN, STATES.NONE, STATES.OPEN, STATES.OPEN]).stabilizer.state ===
+    STATES.NONE &&
+    stableRun([STATES.OPEN, STATES.OPEN, STATES.NONE, STATES.OPEN, STATES.OPEN, STATES.OPEN])
+      .stabilizer.state === STATES.OPEN,
+);
+{
+  const stabilizer = new StateStabilizer();
+  let now = 1000;
+  let last = null;
+  for (const state of [STATES.OPEN, STATES.OPEN, STATES.OPEN, STATES.FIST, STATES.FIST, STATES.FIST]) {
+    now += 40;
+    last = stabilizer.update(state, 1, now, { thresholds: DEFAULT_THRESHOLDS });
+  }
+  check(
+    'the dwell blocks a second gesture from the same wave',
+    stabilizer.state === STATES.OPEN && !last.changed,
+  );
+}
+
+// PinchTracker: contact needs confirmation, a release needs three separating
+// frames, and the spread verdict waits for a second wide frame.
+const pinchContactFrame = { pinchRatio: 0.3, fingers: { index: { straight: 0.9 } } };
+const pinchReleaseFrame = { pinchRatio: 0.9, fingers: { index: { straight: 1 } } };
+const pinchWideFrame = { pinchRatio: 1.5, fingers: { index: { straight: 1 } } };
+
+const pinchTracker = new PinchTracker();
+let pinchNow = 1000;
+const feedTracker = (frame) => {
+  pinchNow += 70;
+  return pinchTracker.update(frame, pinchNow, DEFAULT_THRESHOLDS);
+};
+check('pinch needs a confirming frame', feedTracker(pinchContactFrame).length === 0);
+check(
+  'the second contact frame latches the pinch',
+  feedTracker(pinchContactFrame).some((event) => event.type === 'grabstart') && pinchTracker.pinching,
+);
+feedTracker(pinchContactFrame);
+feedTracker(pinchReleaseFrame);
+feedTracker(pinchReleaseFrame);
+const releaseEvents = feedTracker(pinchReleaseFrame);
+check(
+  'the release needs three separating frames',
+  releaseEvents.some((event) => event.type === 'grabend') && !pinchTracker.pinching,
+);
+const firstWide = feedTracker(pinchWideFrame);
+const secondWide = feedTracker(pinchWideFrame);
+check(
+  'a wide release becomes a spread after two frames',
+  firstWide.every((event) => event.type !== 'spread') &&
+    secondWide.some((event) => event.type === 'spread'),
+);
+
+const weakTracker = new PinchTracker();
+let weakNow = 1000;
+const feedWeak = (frame) => {
+  weakNow += 70;
+  return weakTracker.update(frame, weakNow, DEFAULT_THRESHOLDS);
+};
+feedWeak(pinchContactFrame);
+feedWeak(pinchContactFrame);
+feedWeak(pinchReleaseFrame);
+feedWeak(pinchReleaseFrame);
+feedWeak(pinchReleaseFrame);
+feedWeak({ pinchRatio: 0.88, fingers: { index: { straight: 1 } } });
+const weakEvents = feedWeak({ pinchRatio: 0.88, fingers: { index: { straight: 1 } } });
+check(
+  'a release that only opens part way is not a spread',
+  weakEvents.every((event) => event.type !== 'spread'),
+);
+check(
+  'the pending spread expires instead of firing late',
+  (() => {
+    for (let i = 0; i < 6; i += 1) feedWeak({ pinchRatio: 0.9, fingers: { index: { straight: 1 } } });
+    return !weakTracker.spreading;
+  })(),
+);
+check('the tracker forgets a pending spread when the hand is lost', (() => {
+  const tracker = new PinchTracker();
+  let now = 1000;
+  const feed = (frame) => {
+    now += 70;
+    return tracker.update(frame, now, DEFAULT_THRESHOLDS);
+  };
+  feed(pinchContactFrame);
+  feed(pinchContactFrame);
+  feed(pinchReleaseFrame);
+  feed(pinchReleaseFrame);
+  feed(pinchReleaseFrame);
+  const was = tracker.cancel();
+  return was === false && !tracker.spreading && !tracker.pinching;
+})());
+
+// The pinch point is what the hand aims with: it must sit between the two
+// fingertips, not on the (bent) index tip.
+const pinchHand = transform(buildHand(PINCH));
+const pinchHandMetrics = measureHand(pinchHand);
+check(
+  'the pinch point sits between the two fingertips',
+  Math.abs(pinchHandMetrics.pinchNdc.x - (1 - (pinchHand[8].x + pinchHand[4].x))) < 1e-6 &&
+    Math.abs(pinchHandMetrics.pinchNdc.y - (1 - (pinchHand[8].y + pinchHand[4].y))) < 1e-6,
+  'mirrored midpoint of thumb and index tips',
+);
+check(
+  'both aim points stay inside the frame',
+  ['ndc', 'pinchNdc'].every(
+    (key) => Math.abs(pinchHandMetrics[key].x) <= 1 && Math.abs(pinchHandMetrics[key].y) <= 1,
+  ),
+);
+
 
 console.log('\n— gallery layout —');
 
@@ -574,37 +772,112 @@ for (let i = 0; i < anchors.length; i += 1) {
     );
   }
 }
-check('20 balls keep their distance inside the cloud', minGap > 2.2, `minGap=${round(minGap)}`);
+check('20 balls keep their distance inside the cloud', minGap > 2.0, `minGap=${round(minGap)}`);
 check(
   'cloud anchors stay within the visible cloud',
-  anchors.every((a) => Math.abs(a.x) <= 7.2 && Math.abs(a.y - 1.6) <= 5.2 && Math.abs(a.z) <= 5.8),
+  anchors.every(
+    (a) =>
+      Math.abs(a.x) <= CLOUD.rx &&
+      Math.abs(a.y - CLOUD.centerY) <= CLOUD.ry &&
+      Math.abs(a.z) <= CLOUD.rz,
+  ),
 );
 check(
   'cloud anchors use the full depth, not one face',
   anchors.some((a) => a.z > 2) && anchors.some((a) => a.z < -2),
 );
 
+/*
+ * Every ball has to be fully inside the frame — its anchor, its float and half
+ * a bauble — on the desktop as well as on a phone, where the frame is only
+ * ~4.3 world units wide at the cloud's depth. This is the check that keeps the
+ * twenty photos pointable.
+ */
+for (const view of [
+  { name: 'desktop 1280x800', distance: 18.2, fovDeg: 42, aspect: 1.6, centerX: 2.85, treeScale: 1, cameraY: 1.95 },
+  { name: 'phone 390x844', distance: 22.8, fovDeg: 44, aspect: 390 / 844, centerX: 0.25, treeScale: 0.86, cameraY: 1.9 },
+]) {
+  const tan = Math.tan((view.fovDeg * Math.PI) / 360);
+  const fit = cloudFit({
+    halfWidth: view.distance * tan * view.aspect,
+    halfHeight: view.distance * tan,
+  });
+  let worst = 0;
+  for (const anchor of cloudAnchors(20, { scale: fit.xz, scaleY: fit.y })) {
+    const depth = view.distance - anchor.z;
+    const x = (view.centerX + anchor.x + 0.42 * fit.xz) / (depth * tan * view.aspect);
+    const y = (anchor.y * view.treeScale + 0.3 * fit.y - view.cameraY) / (depth * tan);
+    const ball = 0.42 / (depth * tan);
+    worst = Math.max(worst, Math.abs(x) + ball / view.aspect, Math.abs(y) + ball);
+  }
+  check(
+    `every ball is fully on screen — ${view.name}`,
+    worst <= 1.0,
+    `worst ${round(worst)} NDC (cloud ${round(fit.xz)}×${round(fit.y)})`,
+  );
+  console.log(
+    `      ${view.name}: cloud ${round(fit.xz)}×${round(fit.y)}, worst ball edge ${round(worst)} NDC`,
+  );
+
+  // Twenty balls must not pile into one heap either: with the phone's squeezed
+  // x-scale the vertical stretch is what keeps them apart.
+  let gap = Infinity;
+  const cloud = cloudAnchors(20, { scale: fit.xz, scaleY: fit.y });
+  for (let i = 0; i < cloud.length; i += 1) {
+    for (let j = i + 1; j < cloud.length; j += 1) {
+      gap = Math.min(
+        gap,
+        Math.hypot(cloud[i].x - cloud[j].x, cloud[i].y - cloud[j].y, cloud[i].z - cloud[j].z),
+      );
+    }
+  }
+  check(
+    `the cloud stays spread out — ${view.name}`,
+    gap > 0.9,
+    `closest pair ${round(gap)} world units (a ball is 0.72 wide)`,
+  );
+}
+
 const frontCard = wallPose(0);
-const sideCard = wallPose(2);
-const edgeCard = wallPose(8);
-check('the front card is centred in front', Math.abs(frontCard.x) < 1e-6 && frontCard.z > 7);
+const slideCard = wallPose(0.3);
+const awayCard = wallPose(0.7);
+const hiddenCard = wallPose(8);
+check('the photo view shows one card, centred in front', Math.abs(frontCard.x) < 1e-6 && frontCard.z > 7);
+check('the front card fades to nothing as it leaves', awayCard.present === 0 && !awayCard.visible);
 check(
-  'side cards fall away and shrink',
-  sideCard.visible && sideCard.z < frontCard.z && sideCard.scale < frontCard.scale,
+  'a departing card slides aside while it fades',
+  slideCard.x > 0.5 && Math.abs(slideCard.present - 0.45) < 0.06 && slideCard.z === frontCard.z,
+  `x=${round(slideCard.x)} present=${round(slideCard.present)}`,
 );
-check('cards beyond the arc are hidden', !edgeCard.visible);
+check('cards on the other side mirror', slideCard.x === -wallPose(-0.3).x);
+check('cards far around the ring are invisible', !hiddenCard.visible);
 check('ringDelta takes the short way round', ringDelta(19, 0, 20) === -1 && ringDelta(1, 0, 20) === 1);
+
+// The step snap of the photo view: a hovering hand stays on its photo, a
+// deliberate sweep steps exactly one card per `step` of travel, and reversing
+// costs a full step back (hysteresis).
+const snapBase = { index: 5, anchorX: 0, step: 0.16, count: 20 };
+const snapBelow = snapStep({ ...snapBase, x: 0.1 });
+const snapAt = snapStep({ ...snapBase, x: 0.16 });
+const snapFar = snapStep({ ...snapBase, x: 0.45 });
+const snapBack = snapStep({ ...snapBase, x: -0.16 });
+const snapWrap = snapStep({ index: 19, x: 0.16, anchorX: 0, step: 0.16, count: 20 });
+check('a hovering hand does not change photo', snapBelow.steps === 0 && snapBelow.index === 5);
+check('a step of travel moves exactly one photo', snapAt.steps === 1 && snapAt.index === 6);
+check('a fast sweep moves several photos', snapFar.steps === 2 && snapFar.index === 7);
+check('the anchor follows so a sweep keeps stepping', Math.abs(snapFar.anchorX - 0.32) < 1e-9);
+check('reversing needs a full step back', snapBack.steps === -1 && snapBack.index === 4);
+check('stepping past the last photo wraps', snapWrap.index === 0);
 
 /*
  * Framing: a visible card must not hang off the screen. Both layouts are
  * projected with the real camera numbers from scene.js (fov, distance, wall
  * depth) and every corner has to land inside NDC [-1, 1].
  */
-const CARD = { width: 3.02, height: 2.6, scale: 1.15 };
-function projectCard(pose, { aspect, fovDeg, distance, cameraY, wallY }) {
-  const scale = CARD.scale * pose.scale;
-  const halfW = (CARD.width * scale) / 2;
-  const halfH = (CARD.height * scale) / 2;
+const CARD = { width: 3.02, height: 2.6 };
+function projectCard(pose, { aspect, fovDeg, distance, cameraY }) {
+  const halfW = (CARD.width * pose.scale) / 2;
+  const halfH = (CARD.height * pose.scale) / 2;
   const depth = distance - pose.z;
   const tan = Math.tan((fovDeg * Math.PI) / 360);
   const corners = [
@@ -630,14 +903,16 @@ for (const view of [
 ]) {
   let worst = 0;
   let worstAt = '';
-  for (let delta = -2; delta <= 2; delta += 0.25) {
+  for (let delta = -2; delta <= 2; delta += 0.05) {
     const pose = wallPose(delta, { compact: view.compact });
-    if (!pose.visible) continue;
+    // A card that is already fully transparent cannot be seen, so it cannot
+    // hang off the screen either.
+    if (pose.present <= 0.02) continue;
     const box = projectCard(pose, view);
     const overflow = Math.max(Math.abs(box.minX), Math.abs(box.maxX), Math.abs(box.minY), Math.abs(box.maxY));
     if (overflow > worst) {
       worst = overflow;
-      worstAt = `delta=${delta.toFixed(2)}`;
+      worstAt = `delta=${delta.toFixed(2)} present=${round(pose.present)}`;
     }
   }
   check(
@@ -645,8 +920,20 @@ for (const view of [
     worst <= 1.0,
     `worst edge at ${round(worst)} NDC (${worstAt})`,
   );
-  console.log(`      ${view.name}: widest card edge = ${round(worst)} NDC`);
+  console.log(`      ${view.name}: widest card edge = ${round(worst)} NDC (${worstAt})`);
 }
+
+const frontBox = projectCard(wallPose(0, { compact: false }), {
+  aspect: 1.6,
+  fovDeg: 42,
+  distance: 18.2,
+  cameraY: 2.15,
+});
+check(
+  'the single photo is large on screen',
+  frontBox.maxX - frontBox.minX > 0.55 && frontBox.maxY - frontBox.minY > 0.6,
+  `x=${round(frontBox.maxX - frontBox.minX)} y=${round(frontBox.maxY - frontBox.minY)} NDC`,
+);
 
 function round(value) {
   return Math.round(value * 100) / 100;

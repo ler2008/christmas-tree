@@ -67,9 +67,20 @@ export const DEFAULT_THRESHOLDS = {
   spreadIndexMin: 0.72,
   spreadHoldMinMs: 160,
   spreadWindowMs: 340,
+  // One frame far enough open is not enough: a single glitched frame can
+  // overshoot, so the tips have to stay beyond the line for two frames.
+  spreadConfirmFrames: 2,
   stateFrames: 3,
   stateMinDwellMs: 220,
   stateMinConfidence: 0.4,
+  // Frames of the current pose needed inside the look-back window before the
+  // state is allowed to change (3 of the last 5 survives a single bad frame).
+  stateVoteWindow: 5,
+  stateVoteMin: 3,
+  // A gesture must be performed with the hand roughly in place. The palm may
+  // travel this many frame-widths per second while a pose is accepted; a hand
+  // crossing the frame at walking speed is "moving", not "gesturing".
+  stateMaxSpeed: 0.45,
   rotateDeadZone: 0.004,
   rotateGain: 0.9,
 };
@@ -90,9 +101,14 @@ function angleAt(a, b, c) {
   return Math.acos(clamp((ax * cx + ay * cy + az * cz) / (la * lc), -1, 1));
 }
 
+/** Validated aspect ratio: the fallback keeps a broken camera sane. */
+export function normaliseAspect(aspect) {
+  return Number.isFinite(aspect) && aspect > 0.1 ? aspect : 4 / 3;
+}
+
 /** Aspect-corrected copy of the 21 landmarks. */
 export function toPlane(landmarks, aspect = 4 / 3) {
-  const a = Number.isFinite(aspect) && aspect > 0.1 ? aspect : 4 / 3;
+  const a = normaliseAspect(aspect);
   return landmarks.map((point) => ({
     x: point.x * a,
     y: point.y,
@@ -121,7 +137,8 @@ export function fingerMetrics(points, joints) {
  */
 export function measureHand(landmarks, { aspect = 4 / 3 } = {}) {
   if (!landmarks || landmarks.length < 21) return null;
-  const points = toPlane(landmarks, aspect);
+  const scale = normaliseAspect(aspect);
+  const points = toPlane(landmarks, scale);
 
   const palmWidth = dist(points[LANDMARK.INDEX_MCP], points[LANDMARK.PINKY_MCP]) || 1e-6;
   const palmLength = dist(points[LANDMARK.WRIST], points[LANDMARK.MIDDLE_MCP]) || 1e-6;
@@ -199,6 +216,15 @@ export function measureHand(landmarks, { aspect = 4 / 3 } = {}) {
       x: clamp(1 - 2 * tip.x, -1, 1),
       y: clamp(1 - 2 * tip.y, -1, 1),
     },
+    // The point *between* thumb and index, which is what the user is actually
+    // aiming with once they pinch. Measured on the recorded practice sessions,
+    // this point jitters about half as much as the index tip during a held
+    // pinch (0.029 vs 0.092 NDC, and 0.059 vs 0.153 on the next cycle), because
+    // a pinching index tip is bent and its projected position swings with it.
+    pinchNdc: {
+      x: clamp(1 - 2 * (pinchPoint.x / scale), -1, 1),
+      y: clamp(1 - 2 * pinchPoint.y, -1, 1),
+    },
     palmX: 1 - palmCenter.x,
     palmY: 1 - palmCenter.y,
   };
@@ -257,12 +283,18 @@ export function isSpreadFrame(features, thresholds = DEFAULT_THRESHOLDS) {
  * Was a released pinch a deliberate "分开"?
  *
  * `peak` is the largest tip distance seen inside the observation window after
- * the release, `index` the index straightness at that peak. Hold time is part
- * of the rule: a pinch shorter than a blink is a mis-detection, and nothing
- * should bloom because of it.
+ * the release, `index` the index straightness at that peak, `frames` how many
+ * frames of that window were wide enough to count. Hold time is part of the
+ * rule: a pinch shorter than a blink is a mis-detection, and nothing should
+ * bloom because of it. Two wide frames are required because one can be a
+ * landmark glitch.
  */
-export function spreadVerdict({ holdMs = 0, peak = 0, index = 1 } = {}, thresholds = DEFAULT_THRESHOLDS) {
+export function spreadVerdict(
+  { holdMs = 0, peak = 0, index = 1, frames = 0 } = {},
+  thresholds = DEFAULT_THRESHOLDS,
+) {
   if (!(holdMs >= thresholds.spreadHoldMinMs)) return { spread: false, reason: 'short-hold' };
+  if (!(frames >= thresholds.spreadConfirmFrames)) return { spread: false, reason: 'blink' };
   if (!(peak >= thresholds.spreadMin)) return { spread: false, reason: 'not-open' };
   if (!(index >= thresholds.spreadIndexMin)) return { spread: false, reason: 'curled' };
   return { spread: true, reason: 'ok', margin: peak - thresholds.spreadMin };
@@ -307,6 +339,240 @@ export function classifyFrame(features, prevState, thresholds = DEFAULT_THRESHOL
 /** Two-sided smoothing for landmark-derived scalars. */
 export function smooth(current, target, alpha) {
   return current + (target - current) * alpha;
+}
+
+/**
+ * Per-frame smoothing of the raw metrics.
+ *
+ * Raw MediaPipe frames jitter by a few percent, which is enough to make a
+ * threshold crossing oscillate, so every scalar is EMA-filtered (α = 0.55,
+ * about the same weight the old inline smoother used). The optional median
+ * prefilter rejects a single wild frame; it is off by default because the
+ * recorded sessions measured no accuracy gain and a little extra latency.
+ *
+ * Velocity-adaptive (one-euro) smoothing was also measured on the recordings:
+ * it reduced jitter slightly but cost ~1 point of pose accuracy and 1 ms of
+ * latency, so the simpler EMA stayed.
+ */
+export class MetricSmoother {
+  constructor({ emaAlpha = 0.55, medianWindow = 1 } = {}) {
+    this.emaAlpha = emaAlpha;
+    this.medianWindow = Math.max(1, Math.round(medianWindow));
+    this.reset();
+  }
+
+  reset() {
+    this.values = Object.create(null);
+    this.history = Object.create(null);
+  }
+
+  _next(key, raw) {
+    if (this.medianWindow > 1) {
+      const list = this.history[key] || [];
+      list.push(raw);
+      while (list.length > this.medianWindow) list.shift();
+      this.history[key] = list;
+      const sorted = [...list].sort((a, b) => a - b);
+      raw = sorted[Math.floor((sorted.length - 1) / 2)];
+    }
+    const previous = this.values[key];
+    const next = previous === undefined ? raw : previous + (raw - previous) * this.emaAlpha;
+    this.values[key] = next;
+    return next;
+  }
+
+  /** Smooth a `measureHand` result. Returns the same feature shape. */
+  push(raw) {
+    const index = this._next('index', raw.fingers.index.straight);
+    const middle = this._next('middle', raw.fingers.middle.straight);
+    const ring = this._next('ring', raw.fingers.ring.straight);
+    const pinky = this._next('pinky', raw.fingers.pinky.straight);
+    const values = [index, middle, ring, pinky];
+
+    return {
+      ...raw,
+      fingers: {
+        index: { straight: index },
+        middle: { straight: middle },
+        ring: { straight: ring },
+        pinky: { straight: pinky },
+      },
+      thumb: { straight: this._next('thumb', raw.thumb.straight) },
+      straightMin: Math.min(...values),
+      straightMax: Math.max(...values),
+      straightMean: values.reduce((sum, value) => sum + value, 0) / values.length,
+      pinchRatio: this._next('pinch', raw.pinchRatio),
+      pinchReach: this._next('reach', raw.pinchReach),
+      palmWidth: this._next('palm', raw.palmWidth),
+      facing: this._next('facing', raw.facing),
+      palmX: this._next('palmX', raw.palmX),
+    };
+  }
+}
+
+/**
+ * Turns per-frame candidate states into the stable gesture state.
+ *
+ * A change needs the new pose in 3 of the last 5 frames (a single dropped or
+ * glitched frame cannot flip it), 3 consecutive frames of the candidate, a
+ * minimum dwell, and a confidence floor — a half-open hand is *not* a gesture.
+ * `commit: false` keeps counting without committing, which is how the caller
+ * mutes the machine while a pinch is held or a calibration is running.
+ */
+export class StateStabilizer {
+  constructor() {
+    this.reset();
+  }
+
+  reset(now = 0) {
+    this.stable = STATES.NONE;
+    this.candidate = STATES.NONE;
+    this.candidateFrames = 0;
+    this.changedAt = now;
+    this.history = [];
+  }
+
+  get state() {
+    return this.stable;
+  }
+
+  update(candidate, confidence, now, { commit = true, thresholds = DEFAULT_THRESHOLDS } = {}) {
+    if (candidate === this.candidate) {
+      this.candidateFrames += 1;
+    } else {
+      this.candidate = candidate;
+      this.candidateFrames = 1;
+    }
+
+    if (candidate === this.stable) {
+      this.history.length = 0;
+      return { state: this.stable, changed: false, confidence };
+    }
+
+    this.history.push(candidate);
+    while (this.history.length > thresholds.stateVoteWindow) this.history.shift();
+    const votes = this.history.filter((state) => state === candidate).length;
+
+    if (
+      commit &&
+      votes >= thresholds.stateVoteMin &&
+      this.candidateFrames >= thresholds.stateFrames &&
+      now - this.changedAt >= thresholds.stateMinDwellMs &&
+      (candidate === STATES.NONE || confidence >= thresholds.stateMinConfidence)
+    ) {
+      this.stable = candidate;
+      this.changedAt = now;
+      this.history.length = 0;
+      return { state: this.stable, changed: true, confidence };
+    }
+
+    return { state: this.stable, changed: false, confidence };
+  }
+}
+
+/**
+ * Pinch latching and the one-moment-later spread verdict.
+ *
+ * Kept apart from the camera plumbing so the recorded sessions can be replayed
+ * through exactly the code the browser runs.
+ */
+export class PinchTracker {
+  reset() {
+    this.latched = false;
+    this.frames = 0;
+    this.releaseFrames = 0;
+    this.heldSince = 0;
+    this.pending = null;
+  }
+
+  constructor() {
+    this.reset();
+  }
+
+  get pinching() {
+    return this.latched;
+  }
+
+  get spreading() {
+    return Boolean(this.pending);
+  }
+
+  /**
+   * @returns {Array<{type:'grabstart'|'grabend'|'spread', holdMs?:number,
+   *   peak?:number, latency?:number, at:number}>}
+   */
+  update(features, now, thresholds = DEFAULT_THRESHOLDS) {
+    const events = [];
+
+    if (!this.latched) {
+      const wantsPinch = isPinchContact(features, thresholds);
+      this.frames = wantsPinch ? this.frames + 1 : 0;
+      if (this.frames >= thresholds.pinchConfirmFrames) {
+        this.latched = true;
+        this.heldSince = now;
+        this.releaseFrames = 0;
+        this.pending = null;
+        events.push({ type: 'grabstart', at: now });
+      }
+    } else {
+      const wantsRelease = features.pinchRatio >= thresholds.pinchOff;
+      this.releaseFrames = wantsRelease ? this.releaseFrames + 1 : 0;
+      if (this.releaseFrames >= thresholds.pinchReleaseFrames) {
+        const holdMs = now - this.heldSince;
+        this.latched = false;
+        this.frames = 0;
+        events.push({ type: 'grabend', holdMs, at: now });
+        // Keep watching the tips for a moment: a deliberate spread keeps
+        // travelling outward, a plain release stalls just past the line.
+        this.pending = {
+          startedAt: now,
+          holdMs,
+          peak: features.pinchRatio,
+          indexAtPeak: features.fingers.index.straight,
+          openFrames: isSpreadFrame(features, thresholds) ? 1 : 0,
+        };
+      }
+    }
+
+    const pending = this.pending;
+    if (pending) {
+      if (features.pinchRatio >= pending.peak) {
+        pending.peak = features.pinchRatio;
+        pending.indexAtPeak = features.fingers.index.straight;
+      }
+      if (isSpreadFrame(features, thresholds)) pending.openFrames += 1;
+      const verdict = spreadVerdict(
+        {
+          holdMs: pending.holdMs,
+          peak: pending.peak,
+          index: pending.indexAtPeak,
+          frames: pending.openFrames,
+        },
+        thresholds,
+      );
+      if (verdict.spread) {
+        this.pending = null;
+        events.push({
+          type: 'spread',
+          peak: pending.peak,
+          holdMs: pending.holdMs,
+          latency: now - pending.startedAt,
+          at: now,
+        });
+      } else if (now - pending.startedAt > thresholds.spreadWindowMs) {
+        this.pending = null;
+      }
+    }
+
+    return events;
+  }
+
+  /** Forget any press in progress; returns whether one was held. */
+  cancel() {
+    const wasLatched = this.latched;
+    this.reset();
+    return wasLatched;
+  }
 }
 
 /**

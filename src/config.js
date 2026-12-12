@@ -37,8 +37,6 @@ export const CONFIG = {
     // starving the render loop (detection runs in a worker).
     detectIntervalMs: 50,
     rotateSensitivity: 7.6,
-    // How many carousel slots one unit of hand travel moves the photo wall.
-    wallSensitivity: 12,
     swipeDistance: 0.16,
     swipeWindowMs: 460,
     cooldownMs: 900,

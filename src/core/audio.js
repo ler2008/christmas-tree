@@ -91,8 +91,10 @@ export class AudioManager extends EventTarget {
         if (!response.ok) throw new Error(`Audio request failed with ${response.status}`);
         const blob = await response.blob();
         this.defaultBlobUrl = URL.createObjectURL(blob);
+        // Assigning `src` already starts a load; calling load() right after
+        // aborts that first request and leaves an ERR_ABORTED blob in the
+        // network log for no benefit.
         this.audio.src = this.defaultBlobUrl;
-        this.audio.load();
         return true;
       } catch (error) {
         this.dispatchEvent(

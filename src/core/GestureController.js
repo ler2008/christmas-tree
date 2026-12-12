@@ -2,12 +2,13 @@ import { CONFIG, asset } from '../config.js';
 import GestureWorker from './gesture-worker.js?worker';
 import {
   DEFAULT_THRESHOLDS,
+  MetricSmoother,
   OneEuroFilter,
+  PinchTracker,
   STATES,
+  StateStabilizer,
   classifyFrame,
-  isPinchContact,
   measureHand,
-  spreadVerdict,
 } from './hand-metrics.js';
 import { CALIBRATION_STEPS, GestureCalibration, downloadCalibration } from './gesture-calibration.js';
 
@@ -83,22 +84,13 @@ export class GestureController {
     this.fpsWindowStart = 0;
     this.detectionCount = 0;
 
-    this.stable = STATES.NONE;
-    this.candidate = STATES.NONE;
-    this.candidateFrames = 0;
-    this.stateChangedAt = 0;
     this.lostFrames = 0;
     this.lastPalmX = null;
     this.lastNdc = { x: 0, y: 0 };
+    this.lastPinchNdc = { x: 0, y: 0 };
     this.smoothNdc = { x: 0, y: 0 };
-    this.pinchLatched = false;
-    this.pinchFrames = 0;
-    this.pinchReleaseFrames = 0;
-    this.pinchHeldSince = 0;
-    this.pendingSpread = null;
     this.flash = null;
     this.lastSpreadAt = 0;
-    this.wasPinching = false;
     this.lastFistAt = 0;
     this.lastOpenAt = 0;
     this.lastAnalysis = null;
@@ -112,22 +104,15 @@ export class GestureController {
     if (saved) this.calibration.applyRecord(saved);
     this.thresholds = { ...DEFAULT_THRESHOLDS, ...this.calibration.thresholds };
 
-    // Smoothed landmark metrics; raw frames are noisy enough to make the
-    // threshold crossings flicker.
-    this.smooth = {
-      index: null,
-      middle: null,
-      ring: null,
-      pinky: null,
-      thumb: null,
-      pinch: null,
-      palm: null,
-      facing: null,
-      palmX: null,
-      reach: null,
-    };
+    // The decision pipeline, all of it pure so the recorded sessions can be
+    // replayed through the same code offline (scripts/analyze-gestures.mjs).
+    this.smoother = new MetricSmoother();
+    this.stabilizer = new StateStabilizer();
+    this.pinchTracker = new PinchTracker();
     this.ndcFilterX = new OneEuroFilter({ minCutoff: 1.6, beta: 0.05 });
     this.ndcFilterY = new OneEuroFilter({ minCutoff: 1.6, beta: 0.05 });
+    this.pinchFilterX = new OneEuroFilter({ minCutoff: 1.6, beta: 0.05 });
+    this.pinchFilterY = new OneEuroFilter({ minCutoff: 1.6, beta: 0.05 });
 
     this._loop = this._loop.bind(this);
   }
@@ -136,8 +121,13 @@ export class GestureController {
     return this.enabling;
   }
 
+  /** The stable pose state (NONE / OPEN / FIST). */
+  get state() {
+    return this.stabilizer.state;
+  }
+
   get pinching() {
-    return this.pinchLatched;
+    return this.pinchTracker.pinching;
   }
 
   async enable() {
@@ -457,61 +447,32 @@ export class GestureController {
   }
 
   /**
-   * Exponential smoothing of the landmark metrics. Raw frames jitter by a few
-   * percent, which is enough to make a threshold crossing oscillate; smoothing
-   * the scalars (not the 3D points) keeps the geometry exact while the decision
-   * becomes stable.
+   * The point the user is aiming with. While not pinching that is the index
+   * fingertip; once the fingers pinch, the index tip bends away from the
+   * contact point, so the midpoint between thumb and index is both where the
+   * pinch physically is and (measured on the recorded practice sessions) about
+   * twice as steady on screen.
    */
-  settleMetrics(raw) {
-    const s = this.smooth;
-    const alpha = 0.55;
-    const ema = (prev, next) => (prev === null ? next : prev + (next - prev) * alpha);
-
-    s.index = ema(s.index, raw.fingers.index.straight);
-    s.middle = ema(s.middle, raw.fingers.middle.straight);
-    s.ring = ema(s.ring, raw.fingers.ring.straight);
-    s.pinky = ema(s.pinky, raw.fingers.pinky.straight);
-    s.thumb = ema(s.thumb, raw.thumb.straight);
-    s.pinch = ema(s.pinch, raw.pinchRatio);
-    s.palm = ema(s.palm, raw.palmWidth);
-    s.facing = ema(s.facing, raw.facing);
-    s.palmX = ema(s.palmX, raw.palmX);
-    s.reach = ema(s.reach, raw.pinchReach);
-
-    const values = [s.index, s.middle, s.ring, s.pinky];
-    return {
-      ...raw,
-      fingers: {
-        index: { straight: s.index },
-        middle: { straight: s.middle },
-        ring: { straight: s.ring },
-        pinky: { straight: s.pinky },
-      },
-      thumb: { straight: s.thumb },
-      straightMin: Math.min(...values),
-      straightMax: Math.max(...values),
-      straightMean: values.reduce((sum, value) => sum + value, 0) / values.length,
-      pinchRatio: s.pinch,
-      pinchReach: s.reach,
-      palmWidth: s.palm,
-      facing: s.facing,
-      palmX: s.palmX,
-    };
+  aimNdc(features) {
+    if (!this.pinchTracker.pinching) {
+      return { x: this.smoothNdc.x, y: this.smoothNdc.y };
+    }
+    return { ...this.lastPinchNdc };
   }
 
   resetSmoothing() {
-    Object.keys(this.smooth).forEach((key) => {
-      this.smooth[key] = null;
-    });
+    this.smoother.reset();
     this.ndcFilterX.reset();
     this.ndcFilterY.reset();
+    this.pinchFilterX.reset();
+    this.pinchFilterY.reset();
   }
 
   analyze(landmarks, { smoothed = false } = {}) {
     const raw = measureHand(landmarks, { aspect: this.aspect });
     if (!raw) return null;
-    const features = smoothed ? this.settleMetrics(raw) : raw;
-    const classified = classifyFrame(features, this.stable, this.thresholds);
+    const features = smoothed ? this.smoother.push(raw) : raw;
+    const classified = classifyFrame(features, this.stabilizer.state, this.thresholds);
     return { ...features, ...classified };
   }
 
@@ -521,101 +482,50 @@ export class GestureController {
   }
 
   /**
-   * Pinch is latched with confirm/release frame counts so a one-frame glitch
-   * cannot open or drop a photo.
+   * Turn the tracker's pinch/spread events into the app-facing gesture events.
    *
-   * Entering needs contact *and* an extended index (see isPinchContact), but
-   * releasing only needs the tips to separate: people flex the index slightly
-   * while holding a pinch, and gating the release on it made the photo drop on
-   * its own. The band is wide (on 0.40 / off 0.60) for the same reason.
+   * A pinch and its release are one continuous intention, so both carry the
+   * aim point: `grabstart` uses the contact point under the fingers, which is
+   * where the user is pointing, not where the bent index tip happens to be.
    */
-  updatePinch(features, now) {
-    const thresholds = this.thresholds;
-
-    if (!this.pinchLatched) {
-      const wantsPinch = isPinchContact(features, thresholds);
-      this.pinchFrames = wantsPinch ? this.pinchFrames + 1 : 0;
-      if (this.pinchFrames >= thresholds.pinchConfirmFrames) {
-        this.pinchLatched = true;
-        this.wasPinching = true;
-        this.pinchHeldSince = now;
-        this.pinchReleaseFrames = 0;
-        this.pendingSpread = null;
+  emitPinchEvents(events, features, now) {
+    for (const event of events) {
+      if (event.type === 'grabstart') {
         this.onGesture?.({
           type: 'grabstart',
-          ndc: { ...this.lastNdc },
+          ndc: this.aimNdc(features),
           rawNdc: features.ndc,
           at: now,
         });
+        continue;
       }
-    } else {
-      const wantsRelease = features.pinchRatio >= thresholds.pinchOff;
-      this.pinchReleaseFrames = wantsRelease ? this.pinchReleaseFrames + 1 : 0;
-      if (this.pinchReleaseFrames >= thresholds.pinchReleaseFrames) {
-        const holdMs = now - this.pinchHeldSince;
-        this.pinchLatched = false;
-        this.wasPinching = false;
-        this.pinchFrames = 0;
+
+      if (event.type === 'grabend') {
+        // The fingers are releasing; the pose they make right now is exactly
+        // the open-hand pose that means "scatter", so swallow the next one.
         this.suppressActionsUntil = now + 460;
-        this.onGesture?.({ type: 'grabend', ndc: { ...this.lastNdc }, holdMs, at: now });
-        // Keep watching the tips for a moment: a deliberate spread keeps
-        // travelling outward, a plain release stalls just past the line.
-        this.pendingSpread = {
-          startedAt: now,
-          holdMs,
-          peak: features.pinchRatio,
-          indexAtPeak: features.fingers.index.straight,
-        };
+        this.onGesture?.({
+          type: 'grabend',
+          ndc: this.lastNdc,
+          holdMs: event.holdMs,
+          at: now,
+        });
+        continue;
+      }
+
+      if (event.type === 'spread') {
+        this.lastSpreadAt = now;
+        this.suppressActionsUntil = now + 700;
+        this.flash = { text: '分开 · 展开照片', until: now + 1100 };
+        this.onGesture?.({
+          type: 'spread',
+          peak: event.peak,
+          holdMs: event.holdMs,
+          latency: event.latency,
+          at: now,
+        });
       }
     }
-
-    return this.pinchLatched;
-  }
-
-  /**
-   * "分开": the gesture that blooms the photos.
-   *
-   * A release is not a gesture by itself. The tips have to keep opening to a
-   * full palm width *and* the index has to stay extended. Measured on this hand
-   * with a real webcam, a deliberate spread reaches 1.31 .. 1.94 palm widths
-   * about 46 ms after the fingers start to open, while a fist never passes 0.43
-   * and a pinch hold sits at 0.21 .. 0.35.
-   */
-  updateSpread(features, now) {
-    const pending = this.pendingSpread;
-    if (!pending) return false;
-
-    if (features.pinchRatio >= pending.peak) {
-      pending.peak = features.pinchRatio;
-      pending.indexAtPeak = features.fingers.index.straight;
-    }
-
-    const verdict = spreadVerdict(
-      { holdMs: pending.holdMs, peak: pending.peak, index: pending.indexAtPeak },
-      this.thresholds,
-    );
-
-    if (verdict.spread) {
-      this.pendingSpread = null;
-      this.lastSpreadAt = now;
-      // The open hand of a spread is exactly the pose that means "scatter";
-      // swallowing the next transition keeps one gesture from doing two things.
-      this.suppressActionsUntil = now + 700;
-      this.flash = { text: '分开 · 展开照片', until: now + 1100 };
-      this.onGesture?.({
-        type: 'spread',
-        peak: pending.peak,
-        holdMs: pending.holdMs,
-        latency: now - pending.startedAt,
-        at: now,
-      });
-      return true;
-    }
-
-    if (now - pending.startedAt > this.thresholds.spreadWindowMs) {
-      this.pendingSpread = null;
-    }
-    return false;
   }
 
   /* ------------------------------------------------------------------ */
@@ -629,9 +539,8 @@ export class GestureController {
   startCalibration() {
     this.resetSmoothing();
     this.calibration.setVideoSize(this.video?.videoWidth, this.video?.videoHeight);
-    this.stable = STATES.NONE;
-    this.candidate = STATES.NONE;
-    this.candidateFrames = 0;
+    this.stabilizer.reset();
+    this.pinchTracker.cancel();
     return this.calibration.start();
   }
 
@@ -664,14 +573,14 @@ export class GestureController {
   getDebugState() {
     return {
       mode: this.mode,
-      state: this.stable,
-      candidate: this.candidate,
-      pinching: this.pinchLatched,
-      wasPinching: this.wasPinching,
-      spreading: Boolean(this.pendingSpread),
+      state: this.stabilizer.state,
+      candidate: this.stabilizer.candidate,
+      pinching: this.pinchTracker.pinching,
+      spreading: this.pinchTracker.spreading,
       lastSpreadAt: this.lastSpreadAt,
       confidence: this.lastAnalysis?.confidence ?? 0,
       ndc: { ...this.lastNdc },
+      aimNdc: { ...this.lastPinchNdc },
       analysis: this.lastAnalysis ? { ...this.lastAnalysis } : null,
       thresholds: { ...this.thresholds },
       calibrated: this.calibration.hasData,
@@ -698,8 +607,8 @@ export class GestureController {
     }
     this.lastFeatures = raw;
 
-    const features = this.settleMetrics(raw);
-    const classified = classifyFrame(features, this.stable, this.thresholds);
+    const features = this.smoother.push(raw);
+    const classified = classifyFrame(features, this.stabilizer.state, this.thresholds);
 
     // Cursor: a one-euro filter keeps still fingertips steady without adding
     // lag during fast movement.
@@ -707,15 +616,23 @@ export class GestureController {
       this._handWasVisible = true;
       this.ndcFilterX.reset();
       this.ndcFilterY.reset();
+      this.pinchFilterX.reset();
+      this.pinchFilterY.reset();
       this.smoothNdc.x = features.ndc.x;
       this.smoothNdc.y = features.ndc.y;
+      this.lastPinchNdc = { ...features.pinchNdc };
     }
     this.smoothNdc.x = this.ndcFilterX.filter(features.ndc.x, now);
     this.smoothNdc.y = this.ndcFilterY.filter(features.ndc.y, now);
     this.lastNdc = { x: this.smoothNdc.x, y: this.smoothNdc.y };
+    this.lastPinchNdc = {
+      x: this.pinchFilterX.filter(features.pinchNdc.x, now),
+      y: this.pinchFilterY.filter(features.pinchNdc.y, now),
+    };
 
-    const pinching = this.updatePinch(features, now);
-    this.updateSpread(features, now);
+    const pinchEvents = this.pinchTracker.update(features, now, this.thresholds);
+    const pinching = this.pinchTracker.pinching;
+    if (pinchEvents.length) this.emitPinchEvents(pinchEvents, features, now);
 
     const extended = [
       features.fingers.index.straight,
@@ -743,6 +660,7 @@ export class GestureController {
     this.onHand?.({
       active: true,
       ndc: { ...this.lastNdc },
+      aimNdc: this.aimNdc(features),
       rawNdc: features.ndc,
       state: classified.state,
       pinching,
@@ -753,29 +671,13 @@ export class GestureController {
     // Gesture transitions are muted while pinching (a grab must never toggle
     // the particle mode) and while calibrating (so the guided poses are safe).
     const muted = pinching || this.calibration.active;
-
-    if (classified.state === this.candidate) {
-      this.candidateFrames += 1;
-    } else {
-      this.candidate = classified.state;
-      this.candidateFrames = 1;
-    }
-
-    if (
-      !muted &&
-      this.candidate !== this.stable &&
-      this.candidateFrames >= this.thresholds.stateFrames &&
-      now - this.stateChangedAt >= this.thresholds.stateMinDwellMs &&
-      // A half-open hand must not scatter or gather the tree: NONE needs no
-      // confidence (there is nothing to be confident about), the two real poses
-      // do. This is what removes the "it fired while I was moving" complaints.
-      (this.candidate === STATES.NONE ||
-        classified.confidence >= this.thresholds.stateMinConfidence)
-    ) {
-      const previous = this.stable;
-      this.stable = this.candidate;
-      this.stateChangedAt = now;
-      this.handleTransition(previous, this.stable, features, now);
+    const previous = this.stabilizer.state;
+    const transition = this.stabilizer.update(classified.state, classified.confidence, now, {
+      commit: !muted,
+      thresholds: this.thresholds,
+    });
+    if (transition.changed) {
+      this.handleTransition(previous, transition.state, features, now);
     }
 
     // Horizontal palm movement rotates the shape. Pinch always wins: while a
@@ -807,9 +709,10 @@ export class GestureController {
     }
 
     const flashText = this.flash && now < this.flash.until ? this.flash.text : null;
-    const label = flashText || (pinching ? LABELS.PINCH : LABELS[this.stable] || LABELS.NONE);
+    const state = this.stabilizer.state;
+    const label = flashText || (pinching ? LABELS.PINCH : LABELS[state] || LABELS.NONE);
     const percent =
-      this.stable === STATES.NONE ? '' : ` · ${Math.round(classified.confidence * 100)}%`;
+      state === STATES.NONE ? '' : ` · ${Math.round(classified.confidence * 100)}%`;
     this.onStatus?.('tracking', `${label}${flashText ? '' : percent}`);
   }
 
@@ -818,13 +721,7 @@ export class GestureController {
     if (this.lostFrames <= 5) return;
 
     // Losing the hand must never count as spreading the fingers.
-    this.pendingSpread = null;
-
-    if (this.pinchLatched) {
-      this.pinchLatched = false;
-      this.wasPinching = false;
-      this.pinchFrames = 0;
-      this.pinchReleaseFrames = 0;
+    if (this.pinchTracker.cancel()) {
       this.suppressActionsUntil = now + 460;
       this.onGesture?.({
         type: 'grabend',
@@ -839,10 +736,7 @@ export class GestureController {
       this.onHand?.({ active: false, at: now });
     }
 
-    this.stable = STATES.NONE;
-    this.candidate = STATES.NONE;
-    this.candidateFrames = 0;
-    this.stateChangedAt = 0;
+    this.stabilizer.reset(now);
     this.lastPalmX = null;
     this.resetSmoothing();
     this.onStatus?.('ready', LABELS.LOST);
@@ -875,8 +769,7 @@ export class GestureController {
   }
 
   disable() {
-    if (this.wasPinching) {
-      this.wasPinching = false;
+    if (this.pinchTracker.cancel()) {
       this.onGesture?.({
         type: 'grabend',
         ndc: { ...this.lastNdc },
@@ -890,11 +783,8 @@ export class GestureController {
     this.raf = null;
     this.stopStream();
     this.ctx?.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.stable = STATES.NONE;
-    this.candidate = STATES.NONE;
+    this.stabilizer.reset();
     this.lastPalmX = null;
-    this.pinchLatched = false;
-    this.pendingSpread = null;
     this.flash = null;
     this._handWasVisible = false;
     this.onHand?.({ active: false });

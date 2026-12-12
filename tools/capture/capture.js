@@ -12,7 +12,7 @@ import { measureHand } from '/core/hand-metrics.js';
 import { CALIBRATION_STEPS, GestureCalibration } from '/core/gesture-calibration.js';
 
 const DETECT_INTERVAL_MS = 45;
-const EMA_ALPHA = 0.55; // mirror of GestureController.settleMetrics
+const EMA_ALPHA = 0.55; // mirror of MetricSmoother (hand-metrics.js)
 const READY_MS = 3600;
 const REST_MS = 3200;
 // Gap between poses. The first session recorded straight through, so every
@@ -63,7 +63,7 @@ let detectHits = 0;
 let detectAttempts = 0;
 let handVisible = false;
 
-/** Mirrors GestureController.settleMetrics: EMA over scalars only. */
+/** Mirrors MetricSmoother: EMA over scalars only. */
 function makeSmoother() {
   const s = {
     index: null, middle: null, ring: null, pinky: null, thumb: null,
