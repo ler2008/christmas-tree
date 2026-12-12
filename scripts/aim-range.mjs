@@ -85,10 +85,56 @@ function loadFrames() {
 }
 
 const frames = loadFrames();
+
+/*
+ * A dedicated sweep ("测瞄准范围" in tools/capture) carries its own summary: the
+ * gain the take implies, phase by phase. Printing it next to the numbers
+ * recomputed from the landmarks is the check that the page and the offline
+ * tools agree.
+ */
+function runAimTakes() {
+  if (!fs.existsSync(CAPTURES)) return 0;
+  const takes = fs
+    .readdirSync(CAPTURES)
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => path.join(CAPTURES, name))
+    .map((file) => ({ file, data: JSON.parse(fs.readFileSync(file, 'utf8')) }))
+    .filter(({ data }) => data.kind === 'aim-range');
+
+  for (const { file, data } of takes) {
+    const phases = {};
+    for (const sample of data.aim.samples) {
+      (phases[sample.phase] ||= []).push(sample);
+    }
+    const range = (samples, pick) => {
+      const values = samples.map(pick);
+      return `${quantile(values, 0.05).toFixed(2)}..${quantile(values, 0.95).toFixed(2)}`;
+    };
+    console.log(`${path.basename(file)} · ${data.aim.frames} frames`);
+    if (phases['x-open']) console.log(`  open   x ${range(phases['x-open'], (s) => s.ndc[0])}`);
+    if (phases['x-pinch']) console.log(`  pinch  x ${range(phases['x-pinch'], (s) => s.pinchNdc[0])}`);
+    if (phases['y-pinch']) console.log(`  pinch  y ${range(phases['y-pinch'], (s) => s.pinchNdc[1])}`);
+    if (phases.hold) {
+      console.log(
+        `  hold   x ${quantile(phases.hold.map((s) => s.pinchNdc[0]), 0.5).toFixed(2)}` +
+          `  y ${quantile(phases.hold.map((s) => s.pinchNdc[1]), 0.5).toFixed(2)}`,
+      );
+    }
+    console.log(
+      `  recorded reach ${data.aim.reach.x} x / ${data.aim.reach.y} y · ` +
+        `suggested gain ${data.aim.suggested.gain}`,
+    );
+  }
+  return takes.length;
+}
+
 if (!frames.length) {
-  console.log('no captures/*.json found — nothing to measure');
+  const takes = runAimTakes();
+  if (!takes) console.log('no captures/*.json found — nothing to measure');
   process.exit(0);
 }
+
+runAimTakes();
 
 /*
  * The "move" step of the calibration rounds is the only segment where the user
