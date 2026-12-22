@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>自由录制 · 手势到动作</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #f6ecdd;
+        --dim: #b6a48c;
+        --gold: #e8b96a;
+        --ok: #7ee0a6;
+        --warn: #ffb454;
+        --bad: #ff7b7b;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: #0a0806; color: var(--ink); }
+      body { font-family: "Manrope", "Microsoft YaHei", system-ui, sans-serif; }
+      #app { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+      #cam {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        object-fit: cover; transform: scaleX(-1); opacity: 0.55;
+      }
+      #overlay {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        object-fit: cover; transform: scaleX(-1); pointer-events: none;
+      }
+      .hud {
+        position: absolute; inset: 0; display: flex; flex-direction: column;
+        justify-content: space-between; padding: 22px 26px 20px; pointer-events: none;
+        background: radial-gradient(120% 90% at 50% 0%, rgba(10, 8, 6, 0.12), rgba(10, 8, 6, 0.84));
+      }
+      .top { display: flex; align-items: center; gap: 14px; font-size: 14px; letter-spacing: 0.04em; }
+      .tag {
+        padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(232, 185, 106, 0.4);
+        color: var(--gold); font-size: 12.5px; white-space: nowrap;
+      }
+      .tag.rec { border-color: rgba(255, 123, 123, 0.6); color: var(--bad); }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 12px currentColor; }
+      .dot.ok { background: var(--ok); }
+      .dot.bad { background: var(--bad); }
+      .mid { text-align: center; margin: auto 0; }
+      .clock { font-size: clamp(52px, 9vw, 104px); font-weight: 600; line-height: 1; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+      .hint { margin-top: 14px; color: var(--dim); font-size: clamp(13px, 1.5vw, 17px); line-height: 1.6; }
+      .chips { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 18px; }
+      .chip {
+        font-size: 12.5px; letter-spacing: 0.03em; padding: 6px 11px; border-radius: 8px;
+        background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.1); color: var(--dim);
+        font-variant-numeric: tabular-nums;
+      }
+      .chip b { color: var(--ink); font-weight: 600; }
+      .chip.on { border-color: rgba(126, 224, 166, 0.55); color: var(--ok); }
+      .bar {
+        margin: 20px auto 0; width: min(520px, 74vw); height: 4px; border-radius: 4px;
+        background: rgba(255, 255, 255, 0.13); overflow: hidden;
+      }
+      .bar > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #c98a2e, #ffd996); }
+      .marks {
+        position: absolute; right: 22px; top: 74px; width: 176px; max-height: 46vh; overflow: auto;
+        font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; text-align: right;
+      }
+      .marks div { padding: 3px 0; }
+      .marks b { color: var(--gold); }
+      .bottom { display: flex; align-items: center; justify-content: space-between; gap: 16px; pointer-events: auto; }
+      .frames { font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+      button {
+        font: inherit; font-size: 15px; padding: 11px 24px; border-radius: 999px; cursor: pointer;
+        border: 1px solid rgba(232, 185, 106, 0.55); background: rgba(232, 185, 106, 0.14); color: var(--gold);
+        transition: background 140ms ease, transform 140ms ease;
+      }
+      button:hover { background: rgba(232, 185, 106, 0.26); transform: translateY(-1px); }
+      button:disabled { opacity: 0.45; cursor: default; transform: none; }
+      #done {
+        position: absolute; inset: 0; display: grid; place-items: center; background: rgba(6, 5, 4, 0.92);
+        text-align: center; padding: 40px; gap: 12px;
+      }
+      #done h2 { font-size: 28px; margin: 0 0 10px; color: var(--ok); letter-spacing: 0.05em; }
+      #done p { margin: 4px 0; color: var(--dim); font-size: 14px; }
+      #done .list { margin-top: 14px; font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: pre-line; }
+      .hidden { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <video id="cam" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+      <div class="hud">
+        <div class="top">
+          <span class="tag" id="recTag">未开始</span>
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">正在加载手部模型…</span>
+        </div>
+        <div class="mid">
+          <div class="clock" id="clock">00:00.0</div>
+          <div class="hint" id="hint">
+            按「开始录制」，然后照平常那样做动作；每换一个动作按一下 <b>空格</b> 打点
+          </div>
+          <div class="chips" id="chips"></div>
+          <div class="bar"><i id="bar"></i></div>
+        </div>
+        <div class="marks" id="marks"></div>
+        <div class="bottom">
+          <span class="frames" id="frames">未开始 · 最多录 150 秒</span>
+          <span>
+            <button id="start" disabled>开始录制</button>
+            <button id="mark" disabled>打标记 (空格)</button>
+            <button id="stop" class="hidden">停止并保存</button>
+          </span>
+        </div>
+      </div>
+      <div id="done" class="hidden">
+        <div>
+          <h2 id="doneTitle">录制完成</h2>
+          <p id="doneBody"></p>
+          <p id="donePath"></p>
+          <div class="list" id="doneList"></div>
+          <a id="doneDownload" class="hidden" download><button>数据没能自动保存，点这里下载</button></a>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./free.js"></script>
+  </body>
+</html>

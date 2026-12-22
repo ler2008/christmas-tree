@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="zh-CN" data-type="experience">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#050408" />
+    <meta name="page-type" content="experience" />
+    <meta name="site-kind" content="gaming" />
+    <meta
+      name="description"
+      content="一棵由粉色与白色粒子组成的圣诞树。上传照片，让回忆悬浮在星光里，并用手势旋转、凝望、抛起它们。"
+    />
+    <link rel="canonical" href="https://ler2008.github.io/christmas-tree/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="NOËL" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="Merry Christmas · NOËL" />
+    <meta property="og:description" content="一棵会发光的粒子圣诞树。放入照片，让回忆悬浮在粉色星光里；张开手打散，握拳合拢。" />
+    <meta property="og:url" content="https://ler2008.github.io/christmas-tree/" />
+    <meta property="og:image" content="https://ler2008.github.io/christmas-tree/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="750" />
+    <meta property="og:image:alt" content="NOËL 粒子光效圣诞树预览" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Merry Christmas · NOËL" />
+    <meta name="twitter:description" content="一棵会发光的粒子圣诞树。放入照片，让回忆悬浮在粉色星光里。" />
+    <meta name="twitter:image" content="https://ler2008.github.io/christmas-tree/preview.jpg" />
+    <meta name="twitter:image:alt" content="NOËL 粒子光效圣诞树预览" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="NOËL" />
+    <title>Merry Christmas · NOËL</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="./fonts/cormorant-garamond-500.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="./fonts/cormorant-garamond-italic-500.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="./fonts/great-vibes-400.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body class="is-loading">
+    <canvas id="stage" aria-label="粉色与白色粒子组成的三维圣诞树，周围悬浮着回忆相框"></canvas>
+
+    <div class="glow-veil" aria-hidden="true"></div>
+    <div class="vignette" aria-hidden="true"></div>
+    <div class="grain" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Noël 圣诞记忆树首页">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path
+            d="M16 2.5 18.7 12l9.9-2.8-7.4 6.9 7.4 6.9-9.9-2.8L16 29.5l-2.7-9.3-9.9 2.8 7.4-6.9-7.4-6.9 9.9 2.8Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="0.9"
+          />
+          <circle cx="16" cy="16" r="1.35" fill="currentColor" />
+        </svg>
+        <span class="brand-copy">
+          <span class="brand-name">NOËL</span>
+          <span class="brand-sub">a memory tree</span>
+        </span>
+      </a>
+
+      <div class="toolbar" role="group" aria-label="场景控制">
+        <span class="memory-count" id="memoryCount" aria-live="polite">4 张示例</span>
+
+        <button class="tool" id="uploadBtn" type="button" aria-label="从相册或相机添加照片">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+            <circle cx="9" cy="10" r="1.6" />
+            <path d="m5.8 17 3.6-3.8 2.7 2.5 2.4-2 3.7 3.3" />
+          </svg>
+          <span>放入回忆</span>
+        </button>
+
+        <button class="tool" id="musicBtn" type="button" aria-label="播放背景音乐" aria-pressed="false">
+          <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>音乐</span>
+        </button>
+
+        <button class="tool share-tool" id="shareBtn" type="button" aria-label="分享这棵圣诞树">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="18" cy="5.5" r="2.2" />
+            <circle cx="6" cy="12" r="2.2" />
+            <circle cx="18" cy="18.5" r="2.2" />
+            <path d="m8 10.9 8-4.2M8 13.1l8 4.2" />
+          </svg>
+          <span>分享</span>
+        </button>
+
+        <button class="tool" id="gestureBtn" type="button" aria-label="开启摄像头手势控制" aria-pressed="false" title="首次使用需要在浏览器弹窗中允许摄像头">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8.2 11.3V6.6a1.55 1.55 0 0 1 3.1 0v3.9" />
+            <path d="M11.3 10.1V5.4a1.55 1.55 0 0 1 3.1 0v4.7" />
+            <path d="M14.4 10.4V7.2a1.5 1.5 0 0 1 3 0v5.1" />
+            <path d="M8.2 10.6 6.7 9.2a1.6 1.6 0 0 0-2.3 2.2l4.4 5.3c1 1.2 2.4 1.9 4 1.9h1.3a5.8 5.8 0 0 0 5.8-5.8v-1.5" />
+          </svg>
+          <span>手势</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="hero" id="hero">
+      <h1 class="hero-title">
+        <span class="hero-script">Merry Christmas</span>
+      </h1>
+      <div class="hero-actions">
+        <button class="btn-primary" id="heroUpload" type="button">
+          <span>放入一张回忆</span>
+          <span class="plus" aria-hidden="true">+</span>
+        </button>
+        <button class="btn-ghost" id="heroGesture" type="button" title="首次使用需要在浏览器弹窗中允许摄像头">
+          用手势控制
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
+        <p class="micro">从相册或相机添加 · 最多 20 张 · 全部在本地浏览器处理</p>
+    </main>
+
+    <div class="hintbar" aria-hidden="true">
+      <span>拖动旋转</span><i></i><span>滚轮缩放</span><i></i><span>S 打散</span><i></i><span>E 展开一张</span><i></i><span>← → 换照片</span>
+    </div>
+
+    <div class="touch-dock" id="touchDock" role="group" aria-label="场景控制">
+      <button class="touch-action" id="touchScatter" type="button" aria-label="打散圣诞树">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3.2 13.7 9l5.8 1.7-5.8 1.7L12 18.2l-1.7-5.8L4.5 10.7 10.3 9 12 3.2Z" />
+          <path d="M18.6 16.2 19.3 18.4l2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7.7-2.2Z" />
+        </svg>
+        <span>打散</span>
+      </button>
+      <button class="touch-action" id="touchWall" type="button" aria-label="展开选中的照片" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="4" y="5.5" width="16" height="13" rx="2.4" />
+          <circle cx="9" cy="10.2" r="1.3" />
+          <path d="m6.6 16.6 3.5-3.6 2.5 2.4 2.2-1.9 3.4 3.1" />
+        </svg>
+        <span>展开</span>
+      </button>
+    </div>
+
+    <div class="touch-nav" id="touchNav" role="group" aria-label="切换照片" hidden>
+      <button class="touch-arrow" id="touchPrev" type="button" aria-label="上一张照片">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg>
+      </button>
+      <button class="touch-arrow" id="touchNext" type="button" aria-label="下一张照片">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg>
+      </button>
+    </div>
+
+    <section class="music-dock" id="musicDock" aria-label="背景音乐">
+      <button class="play-button" id="playBtn" type="button" aria-label="播放 浆果">
+        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M8.5 5.8v12.4L18.6 12 8.5 5.8Z" fill="currentColor" />
+        </svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="7" y="5.8" width="3.4" height="12.4" rx="1" fill="currentColor" />
+          <rect x="13.6" y="5.8" width="3.4" height="12.4" rx="1" fill="currentColor" />
+        </svg>
+      </button>
+
+      <div class="track">
+        <div class="track-heading">
+          <span class="track-name" id="trackName">浆果</span>
+          <span class="track-tag">LOOP</span>
+        </div>
+        <div class="track-meta">
+          <span id="trackArtist">TINY7</span>
+          <span id="trackTime">00:00 / 00:00</span>
+        </div>
+        <input
+          class="seek"
+          id="seek"
+          type="range"
+          min="0"
+          max="1000"
+          value="0"
+          step="1"
+          aria-label="音乐播放进度"
+        />
+      </div>
+
+      <div class="volume">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 9.5v5h3.2l4.3 3.4V6.1L8.2 9.5H5Z" />
+          <path d="M16 9.2a4.2 4.2 0 0 1 0 5.6M18.6 6.8a7.6 7.6 0 0 1 0 10.4" />
+        </svg>
+        <input
+          id="volume"
+          type="range"
+          min="0"
+          max="100"
+          value="62"
+          aria-label="音量"
+        />
+      </div>
+
+      <button class="dock-icon" id="audioUpload" type="button" aria-label="上传本地音乐">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 16V4.5M7.8 8.7 12 4.5l4.2 4.2" />
+          <path d="M5 14.5v3A2.5 2.5 0 0 0 7.5 20h9a2.5 2.5 0 0 0 2.5-2.5v-3" />
+        </svg>
+      </button>
+    </section>
+
+    <aside class="camera-panel" id="cameraPanel" aria-label="手势摄像头预览" hidden>
+      <div class="camera-head">
+        <span class="live"><i aria-hidden="true"></i>HAND TRACKING</span>
+        <span class="camera-tools">
+          <button class="camera-calib" id="calibOpen" type="button" aria-label="校准手势识别">校准</button>
+          <button class="camera-close" id="closeCamera" type="button" aria-label="关闭手势摄像头">×</button>
+        </span>
+      </div>
+      <div class="camera-stage">
+        <video id="cameraVideo" playsinline muted></video>
+        <canvas id="cameraCanvas" aria-hidden="true"></canvas>
+        <div class="camera-status" id="cameraStatus" role="status" aria-live="polite">正在打开摄像头…</div>
+      </div>
+      <div class="camera-foot">
+        <span id="gestureLabel">等待手掌</span>
+        <span id="gestureFps">15 FPS</span>
+      </div>
+      <div class="camera-tips" aria-hidden="true">
+        <span>✋ 打散</span><span>✊ 合拢</span><span>🤏 选照片</span><span>🖐 分开只展开这一张</span>
+      </div>
+      <div class="calib-panel" id="calibPanel" hidden>
+        <div class="calib-card" role="group" aria-label="手势校准">
+          <p class="calib-step" id="calibStep">校准手势</p>
+          <p class="calib-hint" id="calibHint">跟着提示做 5 个动作，约 15 秒；数据只保存在你的浏览器里</p>
+          <div class="calib-bar"><i id="calibBar"></i></div>
+          <div class="calib-actions">
+            <button class="calib-btn" id="calibStart" type="button">开始校准</button>
+            <button class="calib-btn ghost" id="calibExport" type="button" hidden>导出数据</button>
+            <button class="calib-btn ghost" id="calibReset" type="button" hidden>清除校准</button>
+            <button class="calib-btn ghost" id="calibClose" type="button">关闭</button>
+          </div>
+          <p class="calib-meta" id="calibMeta"></p>
+        </div>
+      </div>
+    </aside>
+
+    <div class="perm-help" id="permHelp" hidden>
+      <div class="perm-card" role="dialog" aria-modal="true" aria-labelledby="permTitle">
+        <button class="perm-close" id="permClose" type="button" aria-label="关闭权限说明">×</button>
+        <p class="perm-kicker">CAMERA</p>
+        <h2 id="permTitle">需要打开摄像头权限</h2>
+        <p class="perm-lede">浏览器刚才拦住了摄像头。按下面的方法允许后刷新页面，再点一次「手势」。</p>
+        <ul class="perm-list">
+          <li>
+            <b>iPhone / iPad · Safari</b>
+            <span>地址栏左侧「ᴀA」→ 网站设置 → 摄像头 → 允许；或 设置 → Safari 浏览器 → 摄像头 → 允许。</span>
+          </li>
+          <li>
+            <b>Android · Chrome / Edge</b>
+            <span>地址栏左侧锁形图标 → 权限 → 摄像头 → 允许，然后刷新页面。</span>
+          </li>
+          <li>
+            <b>微信 / QQ 内置浏览器</b>
+            <span>右上角「…」→ 在浏览器打开，再按上面的方法允许。</span>
+          </li>
+          <li>
+            <b>电脑浏览器</b>
+            <span>地址栏左侧图标 → 摄像头 → 允许，然后刷新页面。</span>
+          </li>
+        </ul>
+        <div class="perm-actions">
+          <button class="perm-retry" id="permRetry" type="button">再试一次</button>
+          <button class="perm-ok" id="permOk" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="perm-help delete-confirm" id="deleteConfirm" hidden>
+      <div class="perm-card" role="alertdialog" aria-modal="true" aria-labelledby="deleteTitle">
+        <p class="perm-kicker">DELETE MEMORY</p>
+        <h2 id="deleteTitle">删除这张照片？</h2>
+        <p class="perm-lede" id="deleteText">这张照片会从树上移除，只影响当前浏览器里的这一张。</p>
+        <div class="perm-actions">
+          <button class="perm-ok" id="deleteCancel" type="button">取消</button>
+          <button class="perm-retry delete-ok" id="deleteOk" type="button">删除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="focus-ui" id="focusUi" hidden>
+      <div class="focus-index"><span id="focusNumber">01</span><span id="focusMeta">/ 04 · 凝望中</span></div>
+      <button class="focus-delete" id="focusDelete" type="button" aria-label="删除当前照片">删除</button>
+      <button class="focus-exit" id="exitFocus" type="button">返回 <kbd>Esc</kbd></button>
+    </div>
+
+    <div class="picker-hud" id="pickerHud" aria-live="polite">
+      <span class="picker-count"><b id="pickerNumber">01</b><span id="pickerTotal">/ 20</span></span>
+      <span class="picker-body">
+        <b id="pickerName">回忆</b>
+        <small id="pickerTip">捏合移动 · 一次一张 · 握拳收回</small>
+      </span>
+      <button class="picker-delete" id="pickerDelete" type="button" aria-label="删除当前照片">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5.5 7.5h13M9.5 7.5V5.4h5v2.1M7.4 7.5l.8 11a1.4 1.4 0 0 0 1.4 1.3h4.8a1.4 1.4 0 0 0 1.4-1.3l.8-11" />
+          <path d="M10.4 10.6v5.6M13.6 10.6v5.6" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="drop-hint" id="dropHint" aria-hidden="true">
+      <span class="drop-star">✦</span>
+      <strong>松手，把回忆放进星光里</strong>
+      <small>JPG / PNG / WebP</small>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <div class="loader" id="loader">
+      <div class="loader-star" aria-hidden="true">✦</div>
+      <p>正在点亮你的树</p>
+      <span>LIGHTING THE CONSTELLATION</span>
+    </div>
+
+    <input id="photoInput" type="file" accept="image/*" multiple hidden />
+    <input id="audioInput" type="file" accept="audio/*" hidden />
+
+    <noscript>
+      <div class="noscript">这个圣诞树需要 JavaScript 才能点亮。</div>
+    </noscript>
+
+    <script>
+      (() => {
+        const button = document.getElementById('shareBtn');
+        if (!button) return;
+        const canonical = 'https://ler2008.github.io/christmas-tree/';
+        const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
+        const canonicalHost =
+          location.hostname === 'ler2008.github.io' &&
+          location.pathname.startsWith('/christmas-tree');
+        const shareUrl = localHost || canonicalHost ? canonical : location.href.split('#')[0];
+        const toast = document.getElementById('toast');
+        let timer = 0;
+
+        const notify = (message) => {
+          if (!toast) return;
+          window.clearTimeout(timer);
+          toast.textContent = message;
+          toast.classList.add('is-visible');
+          timer = window.setTimeout(() => toast.classList.remove('is-visible'), 2800);
+        };
+
+        const copyFallback = () => {
+          const area = document.createElement('textarea');
+          area.value = shareUrl;
+          area.setAttribute('readonly', '');
+          area.style.position = 'fixed';
+          area.style.left = '-9999px';
+          document.body.appendChild(area);
+          area.select();
+          let copied = false;
+          try {
+            copied = document.execCommand('copy');
+          } catch (error) {}
+          area.remove();
+          if (!copied) window.prompt('复制这个链接分享给朋友：', shareUrl);
+          return copied;
+        };
+
+        button.addEventListener('click', async () => {
+          const payload = {
+            title: 'Merry Christmas · NOËL',
+            text: '一棵会发光的粒子圣诞树，放照片、用手势打散它。',
+            url: shareUrl,
+          };
+
+          const canNativeShare =
+            typeof navigator.share === 'function' &&
+            window.matchMedia('(pointer: coarse)').matches;
+
+          if (canNativeShare) {
+            try {
+              await navigator.share(payload);
+              return;
+            } catch (error) {
+              if (error?.name === 'AbortError') return;
+            }
+          }
+
+          try {
+            await navigator.clipboard.writeText(shareUrl);
+            notify('分享链接已复制');
+          } catch (error) {
+            notify(copyFallback() ? '分享链接已复制' : '请复制链接分享');
+          }
+        });
+
+        const cameraHint = () => {
+          if (document.body.classList.contains('gesture-on')) return;
+          notify('首次使用请在浏览器弹窗中允许摄像头');
+        };
+        document.getElementById('gestureBtn')?.addEventListener('click', cameraHint, { capture: true });
+        document.getElementById('heroGesture')?.addEventListener('click', cameraHint, { capture: true });
+      })();
+    </script>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

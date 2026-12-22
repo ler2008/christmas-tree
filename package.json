@@ -1,0 +1,23 @@
+{
+  "name": "noel-memory-tree",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "ler2008",
+  "description": "An interactive particle Christmas tree for your memories, controlled by hand gestures.",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "start": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.21",
+    "gsap": "3.13.0",
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "vite": "6.1.0"
+  }
+}
